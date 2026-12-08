@@ -5513,6 +5513,14 @@ void ldomDocument::updateAncestorLayoutForPartialRender( ldomNode * node, int & 
 }
 
 // Support for partial rerendering
+bool ldomDocument::isPartialRenderCandidate( ldomNode * node )
+{
+    if ( !_partial_rerendering_is_fb2 )
+        return node->getNodeId() == el_DocFragment;
+    lUInt32 dummy = 0;
+    return _rendered_fragments.get( node->getDataIndex(), dummy );
+}
+
 bool ldomDocument::canBePartiallyRerendered() {
     // We support documents with DocFragments (epub, chm) and structured FB2 documents
     // that have at least two leaf <section> elements in the main <body>.
