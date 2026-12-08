@@ -2971,12 +2971,7 @@ public:
     bool isPartialRerenderingEnabled() {
         return _partial_rerendering_enabled;
     }
-    bool isPartialRenderCandidate( ldomNode * node ) {
-        if ( !_partial_rerendering_is_fb2 )
-            return node->getNodeId() == el_DocFragment;
-        lUInt32 dummy;
-        return _rendered_fragments.get( node->getDataIndex(), dummy );
-    }
+    bool isPartialRenderCandidate( ldomNode * node );
     lUInt32 getPartialRerenderingsCount() {
         return _partial_rerenderings_count;
     }
