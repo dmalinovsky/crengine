@@ -9845,12 +9845,16 @@ void DrawDocument( LVDrawBuf & drawbuf, ldomNode * enode, int x0, int y0, int dx
             }
         }
 
-        if ( enode->getNodeId()==el_DocFragment && enode->getDocument()->isPartialRerenderingEnabled() ) {
+        if ( enode->getDocument()->isPartialRerenderingEnabled() && enode->getDocument()->isPartialRenderCandidate(enode) ) {
+            int old_y = fmt.getY();
             // Check if rerendering needed, and do it if it is
             if ( enode->getDocument()->partialRender(enode) ) {
                 // Re-rendered, recheck if it is part of the viewport
                 fmt = RenderRectAccessor( enode );
+                doc_y += fmt.getY() - old_y;
                 height = fmt.getHeight();
+                top_overflow = fmt.getTopOverflow();
+                bottom_overflow = fmt.getBottomOverflow();
                 if ( (doc_y + height + bottom_overflow <= 0 || doc_y - top_overflow >= 0 + dy) ) {
                     return; // out of range
                 }
