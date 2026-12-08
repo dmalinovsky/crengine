@@ -2744,6 +2744,7 @@ private:
     // Support for partial rerendering
     bool _rerendering_delayed; // when render props changed, but no rerendering yet (can be reset by frontend once dealt with)
     bool _partial_rerendering_enabled; // toggable by frontend
+    bool _partial_rerendering_is_fb2;
     int  _partial_rerendering_usable_left_overflow;
     int  _partial_rerendering_usable_right_overflow;
     lUInt32 _partial_rerenderings_count;
@@ -2781,6 +2782,12 @@ private:
     bool saveChanges();
     /// saves changes to cache file, limited by time interval (can be called again to continue after TIMEOUT)
     virtual ContinuousOperationResult saveChanges( CRTimerUtil & maxTime, LVDocViewCallback * progressCallback=NULL );
+
+    ldomNode * getFB2RootElement();
+    void collectFB2Fragments( ldomNode * container, LVArray<ldomNode*> & fragments, int & leaf_section_count, bool stop_at_two=false );
+    ldomNode * findFB2FootnoteFragment( const lString32 & id, ldomNode * main_body );
+    void updateAncestorLayoutForPartialRender( ldomNode * node, int & container_width, int & parent_pad_left, int & parent_container_width, bool init_styles );
+    bool partialRenderFB2( ldomNode * node );
 #endif
 
     /// create XPointer from a non-normalized string made by toStringV1()
@@ -2963,6 +2970,12 @@ public:
     bool enablePartialRerendering( bool enable );
     bool isPartialRerenderingEnabled() {
         return _partial_rerendering_enabled;
+    }
+    bool isPartialRenderCandidate( ldomNode * node ) {
+        if ( !_partial_rerendering_is_fb2 )
+            return node->getNodeId() == el_DocFragment;
+        lUInt32 dummy;
+        return _rendered_fragments.get( node->getDataIndex(), dummy );
     }
     lUInt32 getPartialRerenderingsCount() {
         return _partial_rerenderings_count;
