@@ -3969,6 +3969,7 @@ ldomDocument::ldomDocument()
 , _doc_rendering_hash(0)
 , _rerendering_delayed(false)
 , _partial_rerendering_enabled(false)
+, _partial_rerendering_is_fb2(false)
 , _partial_rerenderings_count(0)
 , _partial_rerendering_fake_node_style_hash(0)
 , _rendered_fragments(16)
@@ -4021,6 +4022,7 @@ ldomDocument::ldomDocument( ldomDocument & doc )
 , _screen_width(doc._screen_width)
 , _rerendering_delayed(false)
 , _partial_rerendering_enabled(false)
+, _partial_rerendering_is_fb2(false)
 , _partial_rerenderings_count(0)
 , _partial_rerendering_fake_node_style_hash(0)
 , _rendered_fragments(16)
@@ -5366,14 +5368,154 @@ bool ldomDocument::parseStyleSheet(lString32 cssFile)
     return parser.Parse(cssFile, _stylesheet);
 }
 
+static bool hasDirectChildSection( ldomNode * node )
+{
+    int cnt = node->getChildCount();
+    for ( int i = 0; i < cnt; i++ ) {
+        ldomNode * child = node->getChildNode(i);
+        if ( child->isElement() && child->getNodeId() == el_section && child->getRendMethod() != erm_invisible )
+            return true;
+    }
+    return false;
+}
+
+static void collectInternalHrefIds( ldomNode * root, lString32Collection & out_ids )
+{
+    if ( !root || !root->isElement() )
+        return;
+    if ( root->getNodeId() == el_a && root->hasAttribute(LXML_NS_ANY, attr_href) ) {
+        lString32 href = root->getAttributeValue(LXML_NS_ANY, attr_href);
+        if ( href.length() > 1 && href.firstChar() == U'#' ) {
+            lString32 id = href.substr(1);
+            if ( !out_ids.contains(id) )
+                out_ids.add( id );
+        }
+    }
+    int cnt = root->getChildCount();
+    for ( int i = 0; i < cnt; i++ ) {
+        ldomNode * child = root->getChildNode(i);
+        if ( child->isElement() )
+            collectInternalHrefIds( child, out_ids );
+    }
+}
+
+ldomNode * ldomDocument::getFB2RootElement()
+{
+    if ( getProps()->getIntDef(DOC_PROP_FILE_FORMAT_ID, doc_format_none) != doc_format_fb2 )
+        return NULL;
+    ldomNode * root = getRootNode();
+    if ( !root )
+        return NULL;
+    return root->findChildElement( LXML_NS_ANY, el_FictionBook, 0 );
+}
+
+void ldomDocument::collectFB2Fragments( ldomNode * container, LVArray<ldomNode*> & fragments, int & leaf_section_count, bool stop_at_two )
+{
+    if ( !container || !container->isElement() )
+        return;
+    int cnt = container->getChildCount();
+    for ( int i = 0; i < cnt; i++ ) {
+        ldomNode * child = container->getChildNode(i);
+        if ( !child->isElement() || child->getRendMethod() == erm_invisible )
+            continue;
+        if ( child->getNodeId() == el_section ) {
+            // Descend through wrapper sections (parts, volumes) so partial rendering works at
+            // chapter granularity, while still registering non-section siblings like titles.
+            if ( hasDirectChildSection(child) ) {
+                collectFB2Fragments( child, fragments, leaf_section_count, stop_at_two );
+            }
+            else {
+                leaf_section_count++;
+                if ( !stop_at_two )
+                    fragments.add( child );
+            }
+        }
+        else if ( !stop_at_two ) {
+            fragments.add( child );
+        }
+        if ( stop_at_two && leaf_section_count >= 2 )
+            return;
+    }
+}
+
+ldomNode * ldomDocument::findFB2FootnoteFragment( const lString32 & id, ldomNode * main_body )
+{
+    lUInt32 val_id = findAttrValueIndex( id.c_str() );
+    if ( val_id == LXML_ATTR_VALUE_NONE )
+        return NULL;
+    ldomNode * target = getNodeById( val_id );
+    if ( !target || !target->isElement() )
+        return NULL;
+    ldomNode * frag = NULL;
+    ldomNode * body = NULL;
+    for ( ldomNode * n = target; n && !n->isRoot(); n = n->getParentNode() ) {
+        lUInt32 dummy;
+        if ( !frag && _rendered_fragments.get(n->getDataIndex(), dummy) )
+            frag = n;
+        if ( n->getNodeId() == el_body ) {
+            body = n;
+            break;
+        }
+    }
+    // Restrict footnote resolution to secondary <body> elements (notes, comments) so
+    // cross-references inside the main <body> do not pull in whole target chapters.
+    if ( !body || body == main_body || !frag )
+        return NULL;
+    return frag;
+}
+
+void ldomDocument::updateAncestorLayoutForPartialRender( ldomNode * node, int & container_width, int & parent_pad_left, int & parent_container_width, bool init_styles )
+{
+    ldomNode * ancestors[MAX_DOM_LEVEL];
+    int count = 0;
+    for ( ldomNode * p = node->getParentNode(); p && count < MAX_DOM_LEVEL; p = p->getParentNode() ) {
+        ancestors[count++] = p;
+    }
+
+    int w = _page_width;
+    int prev_w = _page_width;
+    int pad_left = 0;
+    bool allow_neg_h = BLOCK_RENDERING(_renderBlockRenderingFlags, ALLOW_HORIZONTAL_NEGATIVE_MARGINS);
+
+    for ( int i = count - 1; i >= 0; i-- ) {
+        ldomNode * anc = ancestors[i];
+        if ( init_styles )
+            anc->initNodeStyle();
+        css_style_ref_t st = anc->getStyle();
+        prev_w = w;
+        int ml = 0, mr = 0, pl = 0, pr = 0;
+        if ( !st.isNull() ) {
+            ml = lengthToPx( anc, st->margin[0], w );
+            mr = lengthToPx( anc, st->margin[1], w );
+            if ( !allow_neg_h ) {
+                if ( ml < 0 ) ml = 0;
+                if ( mr < 0 ) mr = 0;
+            }
+            pl = lengthToPx( anc, st->padding[0], w ) + measureBorder(anc, 3);
+            pr = lengthToPx( anc, st->padding[1], w ) + measureBorder(anc, 1);
+        }
+        int box_w = w - ml - mr;
+        if ( init_styles ) {
+            // Keep ancestor widths in sync after rotation or margin changes so hit-testing
+            // (elementFromPoint) does not clip taps against the old container width.
+            RenderRectAccessor afmt( anc );
+            afmt.setX( pad_left + ml );
+            afmt.setWidth( box_w > 0 ? box_w : 0 );
+            afmt.push();
+        }
+        pad_left = pl;
+        w = box_w - pl - pr;
+    }
+
+    container_width = w;
+    parent_pad_left = pad_left;
+    parent_container_width = prev_w;
+}
+
 // Support for partial rerendering
 bool ldomDocument::canBePartiallyRerendered() {
-    // We only support documents with DocFragments (epub, chm), as we need a single set of concatenated
-    // siblings to be able to do individual partial rerenderings without too much complexity.
-    // FB2 unfortunately have 1 main <body> (containing <section>, that would each be interesting
-    // to render partially) and up to 2 other <body> for footnotes (where each <section> contains
-    // a single footnote). This DOM layout doesn't allow for easy rerendering.
-    // For other formats like HTML, we wouldn't know what elements to use as fragments.
+    // We support documents with DocFragments (epub, chm) and structured FB2 documents
+    // that have at least two leaf <section> elements in the main <body>.
     if ( !hasCacheFile() ) {
         // If no cache file, we won't be able to render in background
         // and reload from the cache file quickly.
@@ -5389,6 +5531,17 @@ bool ldomDocument::canBePartiallyRerendered() {
             // but this and similar ugly cases are hard to detect...
         }
     }
+    ldomNode * fb = getFB2RootElement();
+    if ( fb ) {
+        ldomNode * main_body = fb->findChildElement( LXML_NS_ANY, el_body, 0 );
+        if ( main_body ) {
+            LVArray<ldomNode*> unused;
+            int leaf_sections = 0;
+            collectFB2Fragments( main_body, unused, leaf_sections, true );
+            if ( leaf_sections >= 2 )
+                return true;
+        }
+    }
     return false;
 }
 
@@ -5396,6 +5549,7 @@ bool ldomDocument::enablePartialRerendering( bool enable ) {
     if ( enable && !_partial_rerendering_enabled && canBePartiallyRerendered() && _rendered ) {
         // This needs to be called after the document has been fully rendered once.
         _partial_rerendering_enabled = true;
+        _partial_rerendering_is_fb2 = false;
         // Remember _nodeStyleHash as it was before enabling partial rendering, and keep using it.
         // If no rendering setting has changed (no partial rerendering needed), ldomDocument::render()
         // won't have done setCacheFileStale(false) and we can still save a valid cache with the DOM
@@ -5406,17 +5560,43 @@ bool ldomDocument::enablePartialRerendering( bool enable ) {
         updateRenderContext();
         // Set all _rendered_fragments hash to be our current full rendering hash
         ldomNode * node = getRootNode()->getChildNode(0);
-        int nb_docfragments = node->getChildCount();
-        for (int idx = 0; idx < nb_docfragments; idx++) {
-            ldomNode * docfragment = node->getChildNode(idx);
-            _rendered_fragments.set(docfragment->getDataIndex(), _doc_rendering_hash);
-                // (We use the node DataIndex and not idx, in case we later are able
-                // to use other kind of fragments, possibly not siblings.)
+        if ( node && node->getChildCount() >= 2 && node->getChildNode(0)->getNodeId() == el_DocFragment ) {
+            int nb_docfragments = node->getChildCount();
+            for (int idx = 0; idx < nb_docfragments; idx++) {
+                ldomNode * docfragment = node->getChildNode(idx);
+                _rendered_fragments.set(docfragment->getDataIndex(), _doc_rendering_hash);
+            }
+        }
+        else {
+            ldomNode * fb = getFB2RootElement();
+            if ( fb ) {
+                _partial_rerendering_is_fb2 = true;
+                LVArray<ldomNode*> fragments;
+                int leaf_sections = 0;
+                int cnt = fb->getChildCount();
+                for ( int i = 0; i < cnt; i++ ) {
+                    ldomNode * child = fb->getChildNode(i);
+                    if ( !child->isElement() || child->getRendMethod() == erm_invisible )
+                        continue;
+                    lUInt16 id = child->getNodeId();
+                    if ( id == el_body )
+                        collectFB2Fragments( child, fragments, leaf_sections, false );
+                    else if ( id == el_description )
+                        fragments.add( child );
+                }
+                // Resize up front so DrawDocument's per-node lookups stay O(1) on books with
+                // hundreds of chapters and footnote sections.
+                _rendered_fragments.resize( fragments.length() * 2 + 16 );
+                for ( int i = 0; i < fragments.length(); i++ ) {
+                    _rendered_fragments.set( fragments[i]->getDataIndex(), _doc_rendering_hash );
+                }
+            }
         }
     }
     else if ( !enable && _partial_rerendering_enabled ) {
         bool did_some_partial_rerenderings = _partial_rerenderings_count > 0;
         _partial_rerendering_enabled = false;
+        _partial_rerendering_is_fb2 = false;
         _partial_rerendering_fake_node_style_hash = 0;
         _partial_rerenderings_count = 0;
         _rerendering_delayed = false;
@@ -5437,11 +5617,238 @@ bool ldomDocument::enablePartialRerendering( bool enable ) {
     return _partial_rerendering_enabled;
 }
 
+static void trimTrailingMarginFromPages( LVRendPageList & pages, int content_bottom )
+{
+    // Rendering a fragment at FlowState level 0 disables margin collapsing, so its bottom margin
+    // can extend the last page past content_bottom. Trim that empty tail so repeated partial
+    // renders do not drift or leave blank margin pages.
+    while ( pages.length() > 0 ) {
+        LVRendPageInfo * last_p = pages[pages.length() - 1];
+        if ( last_p->start >= content_bottom ) {
+            if ( last_p->footnotes.length() == 0 ) {
+                delete pages.remove( pages.length() - 1 );
+                continue;
+            }
+            last_p->start = content_bottom;
+            last_p->height = 0;
+            break;
+        }
+        if ( last_p->start + last_p->height > content_bottom ) {
+            last_p->height = content_bottom - last_p->start;
+        }
+        break;
+    }
+}
+
+bool ldomDocument::partialRenderFB2( ldomNode * node )
+{
+    ldomNode * parent = node->getParentNode();
+    if ( !parent )
+        return false;
+    // Mark before recursing into footnotes to break any cyclic references.
+    _rendered_fragments.set( node->getDataIndex(), _doc_rendering_hash );
+
+    lvRect orig_rc;
+    node->getAbsRect( orig_rc );
+
+    ldomNode * fb = getFB2RootElement();
+    ldomNode * main_body = fb ? fb->findChildElement(LXML_NS_ANY, el_body, 0) : NULL;
+    bool in_main_body = false;
+    if ( main_body ) {
+        for ( ldomNode * p = parent; p && !p->isRoot(); p = p->getParentNode() ) {
+            if ( p == main_body ) {
+                in_main_body = true;
+                break;
+            }
+        }
+    }
+
+    int orig_flow = -1;
+    if ( _doc_pages && !in_main_body ) {
+        int p_idx = _doc_pages->FindNearestPage( orig_rc.top, 0 );
+        if ( p_idx >= 0 && p_idx < _doc_pages->length() )
+            orig_flow = (*_doc_pages)[p_idx]->flow;
+    }
+
+    // Re-init ancestor styles and widths, then style and prepare this fragment.
+    _renderedBlockCache.clear();
+    _fontMap.clear();
+    _stylesheet.push();
+    applyDocumentStyleSheet();
+    int container_w = _page_width;
+    int parent_pad_left = 0;
+    int parent_container_w = _page_width;
+    updateAncestorLayoutForPartialRender( node, container_w, parent_pad_left, parent_container_w, true );
+    node->initNodeStyleRecursive( NULL );
+    _styleSheetCache.clear();
+    _stylesheet.pop();
+    node->initNodeRendMethodRecursive();
+
+    // Anchor base_y to the preceding visible sibling, or to the parent's content top for the
+    // first child (which preserves the cover-page y0 offset on FB2 books with covers).
+    ldomNode * prev_sibling = NULL;
+    for ( int idx = node->getNodeIndex() - 1; idx >= 0; idx-- ) {
+        ldomNode * sib = parent->getChildNode(idx);
+        if ( sib->isElement() && sib->getRendMethod() != erm_invisible ) {
+            prev_sibling = sib;
+            break;
+        }
+    }
+    int base_y;
+    int base_rel_y;
+    if ( prev_sibling ) {
+        lvRect prev_rc;
+        prev_sibling->getAbsRect( prev_rc );
+        base_y = prev_rc.bottom;
+        RenderRectAccessor psfmt( prev_sibling );
+        base_rel_y = psfmt.getY() + psfmt.getHeight();
+    }
+    else {
+        lvRect parent_rc;
+        parent->getAbsRect( parent_rc );
+        int parent_pad_top = 0;
+        css_style_ref_t pstyle = parent->getStyle();
+        if ( !pstyle.isNull() )
+            parent_pad_top = lengthToPx( parent, pstyle->padding[2], parent_container_w ) + measureBorder(parent, 0);
+        base_rel_y = parent_pad_top;
+        base_y = parent_rc.top + parent_pad_top;
+    }
+
+    _renderedBlockCache.reduceSize(1);
+    LVRendPageList newpages;
+    LVRendPageContext context( &newpages, _page_height, _def_font->getSize() );
+    renderBlockElement( context, node, parent_pad_left, base_y, container_w,
+                        _partial_rerendering_usable_left_overflow, _partial_rerendering_usable_right_overflow );
+    _renderedBlockCache.restoreSize();
+
+    // renderBlockElement positioned node in absolute y (including any top margin it pushed).
+    // Convert back to parent-relative y while preserving that top margin.
+    {
+        RenderRectAccessor fmt( node );
+        int applied_margin_top = fmt.getY() - base_y;
+        fmt.setY( base_rel_y + applied_margin_top );
+        fmt.push();
+    }
+
+    lvRect new_rc;
+    node->getAbsRect( new_rc );
+    int orig_h = orig_rc.bottom > base_y ? orig_rc.bottom - base_y : 0;
+    int next_fragments_shift_y = new_rc.bottom - orig_rc.bottom;
+
+    // Cascade the height delta to following siblings and ancestor heights up to root.
+    if ( next_fragments_shift_y != 0 ) {
+        ldomNode * curr = node;
+        ldomNode * p = parent;
+        while ( p ) {
+            int nb_siblings = p->getChildCount();
+            for ( int idx = curr->getNodeIndex() + 1; idx < nb_siblings; idx++ ) {
+                ldomNode * sibling = p->getChildNode(idx);
+                if ( !sibling->isElement() || sibling->getRendMethod() == erm_invisible )
+                    continue;
+                RenderRectAccessor sfmt( sibling );
+                sfmt.setY( sfmt.getY() + next_fragments_shift_y );
+                sfmt.push();
+            }
+            RenderRectAccessor pfmt( p );
+            pfmt.setHeight( pfmt.getHeight() + next_fragments_shift_y );
+            pfmt.push();
+            curr = p;
+            p = curr->getParentNode();
+        }
+    }
+
+    // Resolve referenced in-page footnotes in two passes so every footnote settles at its final
+    // y-position before its lines are recorded into this chapter's page context.
+    LVArray<ldomNode*> resolved_fn_frags;
+    if ( in_main_body && getDocFlag(DOC_FLAG_ENABLE_FOOTNOTES) ) {
+        lString32Collection fn_ids;
+        context.getUnresolvedFootNoteIds( fn_ids );
+        for ( int i = 0; i < fn_ids.length(); i++ ) {
+            ldomNode * fn_frag = findFB2FootnoteFragment( fn_ids[i], main_body );
+            if ( fn_frag && resolved_fn_frags.indexOf(fn_frag) < 0 ) {
+                resolved_fn_frags.add( fn_frag );
+                collectInternalHrefIds( fn_frag, fn_ids );
+            }
+        }
+    }
+
+    if ( resolved_fn_frags.length() > 0 ) {
+        // Sync _doc_pages before laying out footnotes so secondary <body> pages match the
+        // shifted DOM positions we just wrote.
+        if ( _doc_pages ) {
+            LVRendPageList empty_pages;
+            _doc_pages->replacePages( base_y, orig_h, &empty_pages, next_fragments_shift_y );
+        }
+
+        // Pass 1: partially render each referenced footnote fragment at its updated DOM position.
+        for ( int i = 0; i < resolved_fn_frags.length(); i++ ) {
+            partialRender( resolved_fn_frags[i] );
+        }
+
+        // Pass 2: replay each footnote at its final coordinates to populate context.footNotes.
+        context.setFootnotesOnly( true );
+        _renderedBlockCache.reduceSize(1);
+        bool allow_neg_v = BLOCK_RENDERING(_renderBlockRenderingFlags, ALLOW_VERTICAL_NEGATIVE_MARGINS);
+        bool enhanced = BLOCK_RENDERING(_renderBlockRenderingFlags, ENHANCED);
+        for ( int i = 0; i < resolved_fn_frags.length(); i++ ) {
+            ldomNode * fn_frag = resolved_fn_frags[i];
+            int fn_container_w = _page_width;
+            int fn_pad_left = 0;
+            int fn_parent_w = _page_width;
+            updateAncestorLayoutForPartialRender( fn_frag, fn_container_w, fn_pad_left, fn_parent_w, false );
+            lvRect fn_rc;
+            fn_frag->getAbsRect( fn_rc );
+            int fn_margin_top = 0;
+            css_style_ref_t fn_st = fn_frag->getStyle();
+            if ( !fn_st.isNull() ) {
+                fn_margin_top = lengthToPx( fn_frag, fn_st->margin[2], fn_container_w );
+                if ( !allow_neg_v && fn_margin_top < 0 )
+                    fn_margin_top = 0;
+                if ( enhanced && fn_margin_top > _page_height )
+                    fn_margin_top = _page_height;
+            }
+            int orig_fn_x, orig_fn_y;
+            {
+                RenderRectAccessor saved_fmt( fn_frag );
+                orig_fn_x = saved_fmt.getX();
+                orig_fn_y = saved_fmt.getY();
+            }
+            renderBlockElement( context, fn_frag, fn_pad_left, fn_rc.top - fn_margin_top, fn_container_w,
+                                _partial_rerendering_usable_left_overflow, _partial_rerendering_usable_right_overflow );
+            {
+                RenderRectAccessor restored_fmt( fn_frag );
+                restored_fmt.setX( orig_fn_x );
+                restored_fmt.setY( orig_fn_y );
+                restored_fmt.push();
+            }
+        }
+        _renderedBlockCache.restoreSize();
+        context.setFootnotesOnly( false );
+
+        context.Finalize();
+        trimTrailingMarginFromPages( newpages, new_rc.bottom );
+        if ( _doc_pages )
+            _doc_pages->replacePages( base_y, 0, &newpages, 0, orig_flow );
+    }
+    else {
+        context.Finalize();
+        trimTrailingMarginFromPages( newpages, new_rc.bottom );
+        if ( _doc_pages )
+            _doc_pages->replacePages( base_y, orig_h, &newpages, next_fragments_shift_y, orig_flow );
+    }
+
+    _partial_rerenderings_count++;
+    return true;
+}
+
 bool ldomDocument::partialRender( ldomNode * node ) {
-    // printf("partialRender %x? %x != %x)\n", node->getDataIndex(), _rendered_fragments.get(node->getDataIndex()), _doc_rendering_hash);
-    if ( _rendered_fragments.get(node->getDataIndex()) == _doc_rendering_hash ) {
+    lUInt32 rendered_hash;
+    if ( !_rendered_fragments.get(node->getDataIndex(), rendered_hash) || rendered_hash == _doc_rendering_hash ) {
         // Already partially rendered for the current _doc_rendering_hash
         return false;
+    }
+    if ( _partial_rerendering_is_fb2 ) {
+        return partialRenderFB2( node );
     }
     _rendered_fragments.set(node->getDataIndex(), _doc_rendering_hash);
 
@@ -5634,8 +6041,20 @@ bool ldomDocument::render( LVRendPageList * pages, LVDocViewCallback * callback,
 
             // We need to init the styles of the root node and the parent node of the DocFragments,
             // so each DocFragment we will partially render can inherit updated styles from it.
-            getRootNode()->initNodeStyle();
-            getRootNode()->getChildNode(0)->initNodeStyle();
+            _fontMap.clear();
+            if ( _partial_rerendering_is_fb2 ) {
+                _stylesheet.push();
+                applyDocumentStyleSheet();
+                getRootNode()->initNodeStyle();
+                ldomNode * fb = getFB2RootElement();
+                if ( fb )
+                    fb->initNodeStyle();
+                _stylesheet.pop();
+            }
+            else {
+                getRootNode()->initNodeStyle();
+                getRootNode()->getChildNode(0)->initNodeStyle();
+            }
             // Resets list items info (ie. padding, which may depend on the font size). This affects
             // the whole document, but they will be recomputed when needed.
             resetNodeNumberingProps();
