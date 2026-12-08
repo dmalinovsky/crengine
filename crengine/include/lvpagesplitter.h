@@ -242,7 +242,7 @@ public:
     bool hasNonLinearFlows() { return has_nonlinear_flows; }
     bool serialize( SerialBuf & buf );
     bool deserialize( SerialBuf & buf );
-    void replacePages( int old_y, int old_h, LVRendPageList * pages, int next_pages_shift_y );
+    void replacePages( int old_y, int old_h, LVRendPageList * pages, int next_pages_shift_y, int preserve_flow=-1 );
 };
 
 class LVFootNote;
@@ -384,6 +384,7 @@ class LVRendPageContext
 
 
     LVPtrVector<LVRendLineInfo> lines;
+    LVPtrVector<LVRendLineInfo> footnote_lines;
 
     LVDocViewCallback * callback;
     int totalFinalBlocks;
@@ -408,6 +409,8 @@ class LVRendPageContext
     int doc_font_size;
     // Whether to gather lines or not (only footnote links will be gathered if not)
     bool gather_lines;
+    // Collect only footnote body lines without adding pages or touching flow state
+    bool footnotes_only;
     // Links gathered when !gather_lines
     lString32Collection link_ids;
     // current flow being processed
@@ -537,6 +540,9 @@ public:
     bool updateRenderProgress( int numFinalBlocksRendered );
 
     bool wantsLines() { return gather_lines; }
+    void setFootnotesOnly( bool enabled ) { footnotes_only = enabled; }
+    /// collect IDs of referenced footnotes that have no body lines yet
+    void getUnresolvedFootNoteIds( lString32Collection & ids );
 
     void newFlow( bool nonlinear );
 
