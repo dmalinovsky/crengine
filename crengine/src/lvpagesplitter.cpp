@@ -53,7 +53,7 @@ static LVRendPageContext * main_context = NULL;
 LVRendPageContext::LVRendPageContext(LVRendPageList * pageList, int pageHeight, int docFontSize, bool gatherLines)
     : callback(NULL), totalFinalBlocks(0)
     , renderedFinalBlocks(0), lastPercent(-1), page_list(pageList), page_h(pageHeight)
-    , doc_font_size(docFontSize), gather_lines(gatherLines), current_flow(0), max_flow(0), current_flow_empty(false)
+    , doc_font_size(docFontSize), gather_lines(gatherLines), footnotes_only(false), current_flow(0), max_flow(0), current_flow_empty(false)
     , footNotes(64), curr_note(NULL)
 {
     if ( callback ) {
@@ -98,6 +98,11 @@ int LVRendPageContext::getCurrentLinksCount()
     if ( !gather_lines ) {
         return link_ids.length();
     }
+    if ( footnotes_only ) {
+        if ( !curr_note || footnote_lines.empty() )
+            return 0;
+        return footnote_lines.last()->getLinksCount();
+    }
     if ( lines.empty() )
         return 0;
     return lines.last()->getLinksCount();
@@ -113,10 +118,28 @@ void LVRendPageContext::addLink( lString32 id, int pos )
             link_ids.add( id );
         return;
     }
+    if ( footnotes_only ) {
+        if ( !curr_note || footnote_lines.empty() )
+            return;
+        LVFootNoteRef note = getOrCreateFootNote( id, false, false );
+        footnote_lines.last()->addLink( note.get(), pos );
+        return;
+    }
     if ( lines.empty() )
         return;
     LVFootNoteRef note = getOrCreateFootNote( id, false, false ); // not yet actual
     lines.last()->addLink(note.get(), pos);
+}
+
+void LVRendPageContext::getUnresolvedFootNoteIds( lString32Collection & ids )
+{
+    ids.clear();
+    LVHashTable<lString32, LVFootNoteRef>::iterator it = footNotes.forwardIterator();
+    LVHashTable<lString32, LVFootNoteRef>::pair * p;
+    while ( (p = it.next()) != NULL ) {
+        if ( !p->value.isNull() && !p->value->isActual() && !p->value->getActualFootnote() )
+            ids.add( p->key );
+    }
 }
 
 /// mark start of foot note
@@ -161,6 +184,8 @@ void LVRendPageContext::leaveFootNote()
 
 void LVRendPageContext::newFlow( bool nonlinear )
 {
+    if ( footnotes_only )
+        return;
     /// A new non-linear flow gets the next number
     /// A new linear flow simply gets appended to flow 0
     if ( current_flow > 0 && current_flow_empty ) {
@@ -187,6 +212,18 @@ void LVRendPageContext::AddLine( int starty, int endy, int flags )
     #ifdef DEBUG_PAGESPLIT
         printf("PS: AddLine (%x, #%d): %d > %d (%d)\n", this, lines.length(), starty, endy, flags);
     #endif
+    if ( footnotes_only ) {
+        // Keep footnote lines out of the main line list so they do not generate extra pages.
+        if ( curr_note != NULL ) {
+            LVRendLineInfo * line = new LVRendLineInfo(starty, endy, flags | RN_SPLIT_FOOT_NOTE, current_flow);
+            footnote_lines.add( line );
+            curr_note->addLine( line );
+        }
+        else {
+            curr_note_id.clear();
+        }
+        return;
+    }
     if ( curr_note!=NULL )
         flags |= RN_SPLIT_FOOT_NOTE;
     LVRendLineInfo * line = new LVRendLineInfo(starty, endy, flags, current_flow);
@@ -1381,6 +1418,7 @@ void LVRendPageContext::Finalize()
 {
     split();
     lines.clear();
+    footnote_lines.clear();
     footNotes.clear();
     if ( main_context == this ) {
         main_context = NULL;
@@ -1479,58 +1517,86 @@ bool LVRendPageInfo::deserialize( SerialBuf & buf )
     return !buf.error();
 }
 
-void LVRendPageList::replacePages(int old_y, int old_h, LVRendPageList * pages, int next_pages_shift_y)
+void LVRendPageList::replacePages(int old_y, int old_h, LVRendPageList * pages, int next_pages_shift_y, int preserve_flow)
 {
     int remove_idx = -1;
     int remove_count = 0;
     int insert_idx = -1;
-    int added_count = pages->length();
-    for  ( int i=0; i < length(); i++ ) {
-        LVRendPageInfo * pi = ((*this)[i]);
+    LVRendPageInfo * tail_page = NULL;
+    int old_end_y = old_y + old_h;
+
+    for ( int i = 0; i < length(); i++ ) {
+        LVRendPageInfo * pi = (*this)[i];
+        bool will_remove = false;
+
         if ( pi->start + pi->height <= old_y ) {
-            // printf("%d (%d +%d) left as is\n", pi->index, pi->start, pi->height);
-            continue; // page fully before
+            // Page is fully before the replaced range.
         }
-        if ( pi->start < old_y ) {
-            // part of this page before: truncate it
+        else if ( pi->start < old_y ) {
+            // Page starts before old_y and overlaps the replaced range.
+            int pi_end = pi->start + pi->height;
             pi->height = old_y - pi->start;
             insert_idx = i + 1;
-            // printf("%d (%d +%d) truncated\n", pi->index, pi->start, pi->height);
-            continue;
+            if ( pi_end > old_end_y ) {
+                // A single page spanned the entire replaced range. Split off its tail so content
+                // after old_end_y is not lost.
+                tail_page = new LVRendPageInfo(old_end_y + next_pages_shift_y, pi_end - old_end_y, 0);
+                tail_page->flags = pi->flags;
+                tail_page->flow = pi->flow;
+            }
         }
-        if ( pi->start >= old_y + old_h ) {
-            // page fully after
+        else if ( pi->start >= old_end_y ) {
+            // Page is fully after the replaced range.
             pi->start += next_pages_shift_y;
-            pi->index += added_count - remove_count;
-            // printf("%d (%d +%d) after, fixed\n", pi->index, pi->start, pi->height);
+            if ( insert_idx < 0 )
+                insert_idx = i;
         }
-        else if ( pi->start + pi->height > old_y + old_h ) {
-            // part of this page after: truncate it
-            pi->start = old_y + old_h;
-            pi->height = pi->start + pi->height - pi->start;
-            pi->index += added_count - remove_count;
-            // printf("%d (%d +%d) truncated\n", pi->index, pi->start, pi->height);
+        else if ( pi->start + pi->height > old_end_y ) {
+            // Page starts inside the replaced range and continues past it.
+            int pi_end = pi->start + pi->height;
+            pi->start = old_end_y + next_pages_shift_y;
+            pi->height = pi_end - old_end_y;
+            if ( insert_idx < 0 )
+                insert_idx = i;
         }
         else {
-            // Page fully in old_y > old_h
+            // Page lies fully inside the replaced range.
             if ( remove_idx < 0 )
                 remove_idx = i;
             remove_count++;
-            // printf("%d (%d +%d) will be removed\n", pi->index, pi->start, pi->height);
+            will_remove = true;
+            if ( insert_idx < 0 )
+                insert_idx = i;
         }
-        if ( insert_idx < 0 )
-            insert_idx = i;
+
+        // Footnotes live near the end of FB2 documents, so earlier pages can reference footnotes
+        // located below old_end_y. Shift their coordinates on every kept page.
+        if ( !will_remove && next_pages_shift_y != 0 ) {
+            for ( int fn = 0; fn < pi->footnotes.length(); fn++ ) {
+                if ( pi->footnotes[fn].start >= old_end_y ) {
+                    pi->footnotes[fn].start += next_pages_shift_y;
+                }
+            }
+        }
     }
-    // printf("LVRendPageList::replacePages at %d (h=%d +%d): %d/%d -%d+%d\n", old_y, old_h, next_pages_shift_y, remove_idx, insert_idx, remove_count, pages->length());
+
     if ( remove_idx >= 0 )
         erase( remove_idx, remove_count );
     if ( insert_idx < 0 )
         insert_idx = length();
+    int reindex_from = insert_idx;
     while ( pages->length() ) {
         LVRendPageInfo * pi = pages->popHead();
-        pi->index = insert_idx;;
+        if ( preserve_flow >= 0 )
+            pi->flow = (lUInt16)preserve_flow;
         insert( insert_idx, pi );
-        // printf("%d (%d +%d) inserted\n", pi->index, pi->start, pi->height);
         insert_idx++;
+    }
+    if ( tail_page ) {
+        insert( insert_idx, tail_page );
+        insert_idx++;
+    }
+    for ( int i = reindex_from; i < length(); i++ ) {
+        (*this)[i]->index = i;
     }
 }
