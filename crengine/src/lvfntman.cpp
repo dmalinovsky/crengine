@@ -1658,6 +1658,7 @@ protected:
     css_font_family_t _fontFamily;
     FT_Library    _library;
     FT_Face       _face;
+    LVByteArrayRef _font_buf;
     FT_GlyphSlot  _slot;
     FT_Matrix     _matrix; // helper matrix for fake italic metrics
     int           _face_size; // font size in pixels (requested from face, internal)
@@ -2273,6 +2274,7 @@ public:
             ft_error_trace(__func__, "FT_New_Memory_Face", error);
             return false;
         }
+        _font_buf = buf;
         return setupFace(index, size, fontFamily, monochrome, italicize, weight, face_size);
     }
 
@@ -5300,6 +5302,7 @@ public:
             FT_Done_Face(_face);
             _face = NULL;
         }
+        _font_buf.Clear();
         if ( _extra_metric ) {
             free(_extra_metric);
             _extra_metric = NULL;
@@ -5369,6 +5372,8 @@ public:
     virtual void setHintingMode(hinting_mode_t m)  { _font->setHintingMode(m); }
     virtual hinting_mode_t getHintingMode() const  { return _font->getHintingMode(); }
     virtual void clearCache()      { _font->clearCache(); }
+    virtual void clearFontRefs(const LVFont *ptr) { _font->clearFontRefs(ptr); }
+    virtual void clearFontRefs()   { _font->clearFontRefs(); }
     virtual bool kerningEnabled()  { return _font->kerningEnabled(); }
     virtual bool IsNull()  const   { return _font->IsNull(); }
     virtual bool operator!() const { return !_font; }
@@ -5471,6 +5476,8 @@ public:
     virtual void setKerningMode(kerning_mode_t m) { LVFontProxy::setKerningMode(m); if (hasSeparateSmallFont()) _smallFont->setKerningMode(m); }
     virtual void setHintingMode(hinting_mode_t m) { LVFontProxy::setHintingMode(m); if (hasSeparateSmallFont()) _smallFont->setHintingMode(m); }
     virtual void clearCache() { LVFontProxy::clearCache(); if (hasSeparateSmallFont()) _smallFont->clearCache(); }
+    virtual void clearFontRefs(const LVFont *ptr) { LVFontProxy::clearFontRefs(ptr); if (hasSeparateSmallFont()) _smallFont->clearFontRefs(ptr); }
+    virtual void clearFontRefs() { LVFontProxy::clearFontRefs(); if (hasSeparateSmallFont()) _smallFont->clearFontRefs(); }
     virtual void Clear()      { LVFontProxy::Clear();      _smallRef.Clear(); }
     virtual bool hasOTMathSupport() const { return false; }
 
@@ -6880,6 +6887,7 @@ public:
         return false;
     }
     void clear() {
+        forEachFont([](LVFontRef& f) { f->clearFontRefs(); });
         _entries.clear();
     }
     // Evict instances whose face_id is in the provided set.
@@ -6888,13 +6896,15 @@ public:
         for (int i = _entries.length() - 1; i >= 0; i--)
             for (int j = 0; j < face_ids.length(); j++)
                 if (_entries[i].key.face_id == face_ids[j]) {
+                    if (!_entries[i].font.isNull())
+                        _entries[i].font->clearFontRefs();
                     _entries.remove(i);
                     break;
                 }
     }
     // Full reset used only in the destructor.
     void clearAll() {
-        _entries.clear();
+        clear();
     }
     int length() const { return _entries.length(); }
 
@@ -6908,10 +6918,17 @@ public:
     }
 
     void gc() {
-        for (int i = _entries.length() - 1; i >= 0; i--) {
-            if (_entries[i].font.isNull() || _entries[i].font.getRefCount() == 1)
-                _entries.remove(i);
-        }
+        forEachFont([](LVFontRef& f) { f->clearFontRefs(); });
+        bool dropped;
+        do {
+            dropped = false;
+            for (int i = _entries.length() - 1; i >= 0; i--) {
+                if (_entries[i].font.isNull() || _entries[i].font.getRefCount() == 1) {
+                    _entries.remove(i);
+                    dropped = true;
+                }
+            }
+        } while (dropped);
     }
 };
 
