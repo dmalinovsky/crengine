@@ -4436,6 +4436,7 @@ public:
                 res = LVERR_FAIL;
             p = p->next;
             delete tmp;
+            _count--;
             if (!sync && timeout.expired()) {
                 //CRLog::trace("LVBlockWriteStream::flush - timeout expired");
                 _firstBlock = p;
