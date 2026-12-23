@@ -2544,7 +2544,6 @@ public:
         bool found = false;
         bool found64 = false;
         bool require64 = false;
-        bool zip64 = false;
         lUInt64 NextPosition64 = 0;
         NextPosition = 0;
         if (fileSize < sizeof(ReadBuf) - 18)
@@ -2607,23 +2606,23 @@ public:
             if (CurPos < (lvoffset_t)(-fileSize))
                 CurPos = (lvoffset_t)(-fileSize);
         }
-        zip64 = found64 || require64;
 
-#if LVLONG_FILE_SUPPORT == 1
-        if (found64)
-            NextOffset = NextPosition64;
-        else if (found && !require64)
-            NextOffset = NextPosition;
-        else
-            truncated = true;
-#else
-        if (zip64) {
-            CRLog::error("zip64 signature found, but large file support is not enabled, stop processing.");
-            return -1;
-        }
-        truncated = !found;
-        NextOffset = NextPosition;
+        if (found64) {
+#if LVLONG_FILE_SUPPORT != 1
+            if (NextPosition64 > 0x7FFFFFFFULL) {
+                CRLog::error("zip64 archive exceeds 32-bit limit, stop processing.");
+                return -1;
+            }
 #endif
+            NextOffset = (lvoffset_t)NextPosition64;
+        } else if (found && !require64) {
+            NextOffset = NextPosition;
+        } else if (require64) {
+            CRLog::error("zip64 EOCD not found, stop processing.");
+            return -1;
+        } else {
+            truncated = true;
+        }
 
 
         // If the main reading method (using zip header at the end of the
@@ -2706,27 +2705,6 @@ public:
                 break; //(GETARC_EOF);
             }
 
-#if LVLONG_FILE_SUPPORT == 1
-            int extraPosUnpSize = -1;
-            int extraPosPackSize = -1;
-            int extraPosOffset = -1;
-            int extraLastPos = 0;
-            Zip64ExtInfo *zip64ExtInfo = NULL;
-            if (0xFFFFFFFF == ZipHeader.UnpSize) {
-                extraPosUnpSize = extraLastPos;
-                extraLastPos += 8;
-            }
-            if (0xFFFFFFFF == ZipHeader.PackSize) {
-                extraPosPackSize = extraLastPos;
-                extraLastPos += 8;
-            }
-            if (0xFFFFFFFF == ZipHeader.getOffset()) {
-                extraPosOffset = extraLastPos;
-                extraLastPos += 8;
-            }
-            if (!zip64 && extraLastPos > 0)
-                zip64 = true;
-#endif
 
             if (ZipHeader.NameLen > ZIPHDR_MAX_NM) {
                 CRLog::error("ZIP entry name is too long: %u, trunc to %u",
@@ -2767,27 +2745,53 @@ public:
                     return 0;
                 }
             }
-#if LVLONG_FILE_SUPPORT == 1
-            // Find Zip64 extension if required
-            lvsize_t offs = 0;
-            Zip64ExtInfo *ext;
-            if (zip64) {
-                while (offs + 4 < extraSizeToRead) {
-                    ext = (Zip64ExtInfo *)&extra[offs];
-                    ext->byteOrderConv();
-                    if (0x0001 == ext->Tag) {
-                        zip64ExtInfo = ext;
+            lvsize_t fileUnpSize = ZipHeader.UnpSize;
+            lvsize_t filePackSize = ZipHeader.PackSize;
+            lvpos_t fileOffset = ZipHeader.getOffset();
+            if (fileUnpSize == 0xFFFFFFFFU || filePackSize == 0xFFFFFFFFU || fileOffset == 0xFFFFFFFFU) {
+                const lUInt8 *extData = NULL;
+                lUInt16 extSize = 0;
+                for (lvsize_t offs = 0; offs + 4 <= extraSizeToRead; ) {
+                    lUInt16 tag, size;
+                    memcpy(&tag, &extra[offs], sizeof(tag));
+                    memcpy(&size, &extra[offs + 2], sizeof(size));
+                    cnv.lsf(&tag);
+                    cnv.lsf(&size);
+                    if (offs + 4 + size > extraSizeToRead)
                         break;
-                    } else {
-                        offs += 4 + ext->Size;
+                    if (tag == 0x0001) {
+                        extData = &extra[offs + 4];
+                        extSize = size;
+                        break;
                     }
+                    offs += 4 + size;
+                }
+                int pos = 0;
+                auto read64 = [&](lvsize_t & field) {
+                    if (field != 0xFFFFFFFFU)
+                        return true;
+                    if (!extData || pos + 8 > extSize)
+                        return false;
+                    lUInt64 val;
+                    memcpy(&val, extData + pos, sizeof(val));
+                    cnv.lsf(&val);
+                    pos += 8;
+#if LVLONG_FILE_SUPPORT != 1
+                    if (val > 0x7FFFFFFFULL)
+                        return false;
+#endif
+                    field = (lvsize_t)val;
+                    return true;
+                };
+                if (!read64(fileUnpSize) || !read64(filePackSize) || !read64(fileOffset)) {
+                    CRLog::error("zip64 extra field missing, truncated, or exceeds limit, stop processing.");
+                    return -1;
                 }
             }
-#endif
 
             lUInt32 SeekLen = ZipHeader.CommLen;
             if (truncated)
-                SeekLen += ZipHeader.PackSize;
+                SeekLen += filePackSize;
 
             NextOffset = (lvoffset_t)m_stream->GetPos();
             NextOffset += SeekLen;
@@ -2821,24 +2825,8 @@ public:
             }
 
             LVCommonContainerItemInfo *item = new LVCommonContainerItemInfo();
-#if LVLONG_FILE_SUPPORT == 1
-            lvsize_t fileUnpSize = (lvsize_t)ZipHeader.UnpSize;
-            lvsize_t filePackSize = (lvsize_t)ZipHeader.PackSize;
-            lvpos_t fileOffset = (lvpos_t)ZipHeader.getOffset();
-            if (zip64ExtInfo != NULL) {
-                if (extraPosUnpSize >= 0)
-                    fileUnpSize = zip64ExtInfo->getField64(extraPosUnpSize);
-                if (extraPosPackSize >= 0)
-                    filePackSize = zip64ExtInfo->getField64(extraPosPackSize);
-                if (extraPosOffset >= 0)
-                    fileOffset = zip64ExtInfo->getField64(extraPosOffset);
-            }
             item->SetItemInfo(fName.c_str(), fileUnpSize, ZipHeader.getAttr() & 0x3f, ZipHeader.CRC);
             item->SetSrc(fileOffset, filePackSize, ZipHeader.Method);
-#else
-            item->SetItemInfo(fName.c_str(), ZipHeader.UnpSize, ZipHeader.getAttr() & 0x3f, ZipHeader.CRC);
-            item->SetSrc(ZipHeader.getOffset(), ZipHeader.PackSize, ZipHeader.Method);
-#endif
             Add(item);
 
 //#define DUMP_ZIP_HEADERS
@@ -2846,7 +2834,7 @@ public:
 #if LVLONG_FILE_SUPPORT == 1
             CRLog::trace("ZIP entry '%s' unpSz=%llu, pSz=%llu, m=%x, offs=%llu, zAttr=%x, flg=%x, addL=%d, commL=%d, dn=%d", LCSTR(fName), fileUnpSize, filePackSize, (int)ZipHeader.Method, fileOffset, (int)ZipHeader.getZIPAttr(), (int)ZipHeader.getAttr(), (int)ZipHeader.AddLen, (int)ZipHeader.CommLen, (int)ZipHeader.DiskNum);
 #else
-            CRLog::trace("ZIP entry '%s' unpSz=%d, pSz=%d, m=%x, offs=%x, zAttr=%x, flg=%x, addL=%d, commL=%d, dn=%d", LCSTR(fName), (int)ZipHeader.UnpSize, (int)ZipHeader.PackSize, (int)ZipHeader.Method, (int)ZipHeader.getOffset(), (int)ZipHeader.getZIPAttr(), (int)ZipHeader.getAttr(), (int)ZipHeader.AddLen, (int)ZipHeader.CommLen, (int)ZipHeader.DiskNum);
+            CRLog::trace("ZIP entry '%s' unpSz=%d, pSz=%d, m=%x, offs=%x, zAttr=%x, flg=%x, addL=%d, commL=%d, dn=%d", LCSTR(fName), (int)fileUnpSize, (int)filePackSize, (int)ZipHeader.Method, (int)fileOffset, (int)ZipHeader.getZIPAttr(), (int)ZipHeader.getAttr(), (int)ZipHeader.AddLen, (int)ZipHeader.CommLen, (int)ZipHeader.DiskNum);
 #endif
             //, addL=%d, commL=%d, dn=%d
             //, (int)ZipHeader.AddLen, (int)ZipHeader.CommLen, (int)ZipHeader.DiskNum
