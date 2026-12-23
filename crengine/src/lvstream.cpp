@@ -2306,6 +2306,7 @@ private:
         m_zstream.next_out = m_outbuf;
         m_zstream.avail_out = ARC_OUTBUF_SIZE;
 
+        uLong prev_in = m_zstream.total_in;
         int res = inflate(&m_zstream, m_inpos < m_packsize ? Z_NO_FLUSH : Z_FINISH);
         switch (res) {
         case Z_BUF_ERROR:
@@ -2325,7 +2326,7 @@ private:
         }
 #endif
 
-        return true;
+        return getAvailBytes() > 0 || (res == Z_OK && m_zstream.total_in > prev_in && (m_inpos < m_packsize || m_zstream.avail_in > 0));
     }
     /// skip bytes from out stream
     bool skip( int bytesToSkip )
@@ -2452,9 +2453,11 @@ public:
             return NULL;
         hdr.byteOrderConv();
 
-        pos += hdr_size + hdr.getNameLen() + hdr.getAddLen();
-        if ((lvpos_t)(pos + srcPackSize) > (lvpos_t)stream->GetSize())
+        lvsize_t streamSize = stream->GetSize();
+        lvsize_t hdrTotal = hdr_size + hdr.getNameLen() + hdr.getAddLen();
+        if (pos > streamSize || hdrTotal > streamSize - pos || srcPackSize > streamSize - pos - hdrTotal)
             return NULL;
+        pos += hdrTotal;
 
         switch (hdr.getMethod()) {
         case 0:
