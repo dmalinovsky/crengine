@@ -12946,6 +12946,17 @@ int checkRegex(const lString32 & searchPattern)
  *                        changes searchPattern
  *     REGEX_TOO_COMPLEX if the regex does some kind of ReDoS
  */
+static int offsetWithoutSoftHyphens( const lString32 & str, int pos )
+{
+    int limit = pos < (int)str.length() ? pos : (int)str.length();
+    int count = 0;
+    for ( int i = 0; i < limit; ++i ) {
+        if ( str[i] != UNICODE_SOFT_HYPHEN_CODE )
+            ++count;
+    }
+    return count;
+}
+
 static int findRegex( const lString32 & str, int & pos, int & endpos, lString32 & searchPattern )
 {
     // only match start of line regex on position 0
@@ -12972,7 +12983,12 @@ static int findRegex( const lString32 & str, int & pos, int & endpos, lString32 
         old_str = str;
     }
 
-    const lChar32 *str_arr = str_wo_hyph.data() + pos;
+    if (pos < 0)
+        return REGEX_NOT_FOUND;
+    int pos_wo_hyph = has_soft_hyphens ? offsetWithoutSoftHyphens(str, pos) : pos;
+    if (pos_wo_hyph >= (int)str_wo_hyph.length())
+        return REGEX_NOT_FOUND;
+    const lChar32 *str_arr = str_wo_hyph.data() + pos_wo_hyph;
 
     srell::u32cmatch match;
     int length = 0;
@@ -13007,7 +13023,7 @@ static int findRegex( const lString32 & str, int & pos, int & endpos, lString32 
 
     // if we have softhyphens in original str, we search for the found pattern
     searchPattern = "";
-    for (int i = pos+start; i<pos+start+length; ++i)
+    for (int i = offs + start; i < offs + start + length; ++i)
         searchPattern += str_arr[i];
 
     return REGEX_FOUND_SOFT_HYPHEN;
@@ -13061,7 +13077,9 @@ static int findRegexRev( const lString32 & str, int & pos, int & endpos, lString
         }
     } else {
         int left = 0;
-        int right = pos+1;
+        int right = has_soft_hyphens ? offsetWithoutSoftHyphens(str, pos + 1) : (pos + 1);
+        if (right > (int)str_wo_hyph.length())
+            right = str_wo_hyph.length();
         int start = (left + right)/2;
         // Doing binary search of the regex from back.
         // Faster than linear search, which will bring double hits.
