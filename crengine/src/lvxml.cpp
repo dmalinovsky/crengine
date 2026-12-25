@@ -2931,6 +2931,30 @@ inline bool IsSpaceChar( lChar32 ch )
         || (ch == '\n');
 }
 
+static bool hasFictionBookTag( const lString32 & s )
+{
+    const int tagLen = 11; // strlen("FictionBook")
+    int len = s.length();
+    int pos = 0;
+    while ( (pos = s.pos( "FictionBook", pos )) >= 0 ) {
+        int after = pos + tagLen;
+        bool okAfter = after >= len || IsSpaceChar( s[after] ) || s[after] == '>' || s[after] == '/';
+        if ( okAfter && pos > 0 ) {
+            if ( s[pos - 1] == '<' )
+                return true;
+            if ( s[pos - 1] == ':' ) {
+                int i = pos - 2;
+                while ( i >= 0 && !IsSpaceChar( s[i] ) && s[i] != '<' && s[i] != '>' && s[i] != ':' && s[i] != '/' )
+                    i--;
+                if ( i >= 0 && s[i] == '<' && i + 1 < pos - 1 )
+                    return true;
+            }
+        }
+        pos += tagLen;
+    }
+    return false;
+}
+
 /// returns true if format is recognized by parser
 bool LVXMLParser::CheckFormat()
 {
@@ -2946,7 +2970,7 @@ bool LVXMLParser::CheckFormat()
     bool res = false;
     if ( charsDecoded > 30 ) {
         lString32 s( chbuf, charsDecoded );
-        res = s.pos("<FictionBook") >= 0;
+        res = hasFictionBookTag( s );
         if ( m_svgOnly ) {
             res = s.pos("<svg") >= 0 && s.pos("<html") < 0;
         }
