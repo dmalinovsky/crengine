@@ -12077,6 +12077,22 @@ int ldomDocument::getFullHeight()
 
 
 
+static lString32 formatFb2PersonName( const lString32 & firstName, const lString32 & middleName, const lString32 & lastName, bool shortMiddleName = false )
+{
+    lString32 name = firstName;
+    if ( !middleName.empty() ) {
+        if ( !name.empty() )
+            name += " ";
+        name += shortMiddleName ? lString32(middleName, 0, 1) + "." : middleName;
+    }
+    if ( !lastName.empty() ) {
+        if ( !name.empty() )
+            name += " ";
+        name += lastName;
+    }
+    return name;
+}
+
 lString32 extractDocAuthors( ldomDocument * doc, lString32 delimiter, bool shortMiddleName )
 {
     if ( delimiter.empty() )
@@ -12092,14 +12108,7 @@ lString32 extractDocAuthors( ldomDocument * doc, lString32 delimiter, bool short
         lString32 firstName = pauthor.relative( U"/first-name" ).getText().trim();
         lString32 lastName = pauthor.relative( U"/last-name" ).getText().trim();
         lString32 middleName = pauthor.relative( U"/middle-name" ).getText().trim();
-        lString32 author = firstName;
-        if ( !author.empty() )
-            author += " ";
-        if ( !middleName.empty() )
-            author += shortMiddleName ? lString32(middleName, 0, 1) + "." : middleName;
-        if ( !lastName.empty() && !author.empty() )
-            author += " ";
-        author += lastName;
+        lString32 author = formatFb2PersonName( firstName, middleName, lastName, shortMiddleName );
         if ( !authors.empty() )
             authors += delimiter;
         authors += author;
@@ -12197,14 +12206,7 @@ lString32 extractDocDescription( ldomDocument * doc )
         lString32 firstName = ptranslator.relative( U"/first-name" ).getText().trim();
         lString32 lastName = ptranslator.relative( U"/last-name" ).getText().trim();
         lString32 middleName = ptranslator.relative( U"/middle-name" ).getText().trim();
-        lString32 translator = firstName;
-        if ( !translator.empty() )
-            translator += " ";
-        if ( !middleName.empty() )
-            translator += middleName;
-        if ( !lastName.empty() && !translator.empty() )
-            translator += " ";
-        translator += lastName;
+        lString32 translator = formatFb2PersonName( firstName, middleName, lastName );
         if ( !translators.empty() )
             translators << "\n";
         translators << translator;
@@ -12233,7 +12235,7 @@ lString32 extractDocDescription( ldomDocument * doc )
                 publication << publisher;
             }
             if ( !pubcity.empty() ) {
-                if ( !!publisher.empty() ) {
+                if ( !publisher.empty() ) {
                     publication << ", ";
                 }
                 publication << pubcity;
@@ -12279,14 +12281,7 @@ lString32 extractDocDescription( ldomDocument * doc )
             lString32 firstName = pdocAuthor.relative( U"/first-name" ).getText().trim();
             lString32 lastName = pdocAuthor.relative( U"/last-name" ).getText().trim();
             lString32 middleName = pdocAuthor.relative( U"/middle-name" ).getText().trim();
-            lString32 docAuthor = firstName;
-            if ( !docAuthor.empty() )
-                docAuthor += " ";
-            if ( !middleName.empty() )
-                docAuthor += middleName;
-            if ( !lastName.empty() && !docAuthor.empty() )
-                docAuthor += " ";
-            docAuthor += lastName;
+            lString32 docAuthor = formatFb2PersonName( firstName, middleName, lastName );
             if ( !docAuthors.empty() )
                 docAuthors << "\n";
             docAuthors << docAuthor;
