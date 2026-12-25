@@ -19758,7 +19758,7 @@ lUInt8 ldomNode::getNodeLevel() const
 
 void ldomNode::onCollectionDestroy()
 {
-    if ( isNull() )
+    if ( _handle._dataIndex == 0 )
         return;
     //CRLog::trace("ldomNode::onCollectionDestroy(%d) type=%d", this->_handle._dataIndex, TNTYPE);
     switch ( TNTYPE ) {
@@ -19767,10 +19767,6 @@ void ldomNode::onCollectionDestroy()
         _data._text_ptr = NULL;
         break;
     case NT_ELEMENT:
-        // ???
-#if BUILD_LITE!=1
-        getDocument()->clearNodeStyle( _handle._dataIndex );
-#endif
         delete NPELEM;
         NPELEM = NULL;
         break;
