@@ -2157,14 +2157,10 @@ public:
     }
     virtual kerning_mode_t getKerningMode() const { return _kerningMode; }
 
-    virtual void setHintingMode(hinting_mode_t mode) {
-        if (_hintingMode == mode)
+    #if USE_HARFBUZZ==1
+    void updateHbFont() {
+        if (!_face)
             return;
-        _hintingMode = mode;
-        _hash = 0; // Force lvstyles.cpp calcHash(font_ref_t) to recompute the hash
-        clearCache();
-        #if USE_HARFBUZZ==1
-        // Also update HB load flags with the updated hinting mode.
         // We need this destroy/create, as only these will clear some internal HB caches
         // (ft_font->advance_cache, ft_font->cached_x_scale); hb_ft_font_set_load_flags will not.
         if (_hb_font)
@@ -2187,7 +2183,29 @@ public:
             if ( FT_HAS_COLOR(_face) && _hintingMode != HINTING_MODE_DISABLED )
                 flags |= FT_LOAD_COLOR;
             hb_ft_font_set_load_flags(_hb_font, flags);
+            // Apply variable font variations to the HarfBuzz font as well
+            if (!_variations.empty()) {
+                hb_variation_t hbvars[5]; // at most 5 standard axes
+                unsigned int nvar = 0;
+                if (_variations.wght_set) { hbvars[nvar].tag = LVFONT_TAG_WGHT; hbvars[nvar++].value = _variations.wght; }
+                if (_variations.opsz_set) { hbvars[nvar].tag = LVFONT_TAG_OPSZ; hbvars[nvar++].value = _variations.opsz; }
+                if (_variations.ital_set) { hbvars[nvar].tag = LVFONT_TAG_ITAL; hbvars[nvar++].value = _variations.ital; }
+                if (_variations.slnt_set) { hbvars[nvar].tag = LVFONT_TAG_SLNT; hbvars[nvar++].value = _variations.slnt; }
+                if (_variations.wdth_set) { hbvars[nvar].tag = LVFONT_TAG_WDTH; hbvars[nvar++].value = _variations.wdth; }
+                hb_font_set_variations(_hb_font, hbvars, nvar);
+            }
         }
+    }
+    #endif
+
+    virtual void setHintingMode(hinting_mode_t mode) {
+        if (_hintingMode == mode)
+            return;
+        _hintingMode = mode;
+        _hash = 0; // Force lvstyles.cpp calcHash(font_ref_t) to recompute the hash
+        clearCache();
+        #if USE_HARFBUZZ==1
+        updateHbFont();
         #endif
     }
     virtual hinting_mode_t  getHintingMode() const { return _hintingMode; }
@@ -2198,7 +2216,11 @@ public:
         if ( _drawMonochrome == drawBitmap )
             return;
         _drawMonochrome = drawBitmap;
+        _hash = 0; // Force lvstyles.cpp calcHash(font_ref_t) to recompute the hash
         clearCache();
+        #if USE_HARFBUZZ==1
+        updateHbFont();
+        #endif
     }
     virtual bool getBitmapMode() { return _drawMonochrome; }
 
@@ -2363,39 +2385,9 @@ public:
 
         #if USE_HARFBUZZ==1
         if (FT_Err_Ok == error) {
-            if (_hb_font)
-                hb_font_destroy(_hb_font);
-            _hb_font = hb_ft_font_create(_face, NULL);
+            updateHbFont();
             if (!_hb_font) {
                 error = FT_Err_Invalid_Argument;
-            }
-            else {
-                // Use the same load flags as we do when using FT directly, to avoid mismatching advances & raster
-                int flags = FT_LOAD_DEFAULT;
-                flags |= (!_drawMonochrome ? FT_LOAD_TARGET_LIGHT : FT_LOAD_TARGET_MONO);
-                if (_hintingMode == HINTING_MODE_BYTECODE_INTERPRETOR) {
-                    flags |= FT_LOAD_NO_AUTOHINT;
-                }
-                else if (_hintingMode == HINTING_MODE_AUTOHINT) {
-                    flags |= FT_LOAD_FORCE_AUTOHINT;
-                }
-                else if (_hintingMode == HINTING_MODE_DISABLED) {
-                    flags |= FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_HINTING;
-                }
-                if ( FT_HAS_COLOR(_face) && _hintingMode != HINTING_MODE_DISABLED )
-                    flags |= FT_LOAD_COLOR;
-                hb_ft_font_set_load_flags(_hb_font, flags);
-                // Apply variable font variations to the HarfBuzz font as well
-                if (!_variations.empty()) {
-                    hb_variation_t hbvars[5]; // at most 5 standard axes
-                    unsigned int nvar = 0;
-                    if (_variations.wght_set) { hbvars[nvar].tag = LVFONT_TAG_WGHT; hbvars[nvar++].value = _variations.wght; }
-                    if (_variations.opsz_set) { hbvars[nvar].tag = LVFONT_TAG_OPSZ; hbvars[nvar++].value = _variations.opsz; }
-                    if (_variations.ital_set) { hbvars[nvar].tag = LVFONT_TAG_ITAL; hbvars[nvar++].value = _variations.ital; }
-                    if (_variations.slnt_set) { hbvars[nvar].tag = LVFONT_TAG_SLNT; hbvars[nvar++].value = _variations.slnt; }
-                    if (_variations.wdth_set) { hbvars[nvar].tag = LVFONT_TAG_WDTH; hbvars[nvar++].value = _variations.wdth; }
-                    hb_font_set_variations(_hb_font, hbvars, nvar);
-                }
             }
         }
         #endif
