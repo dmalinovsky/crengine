@@ -865,16 +865,14 @@ bool CacheFile::writeIndex()
 
     // create copy of index in memory
     int count = _index.length();
+    int sz = count * sizeof(CacheFileItem);
     CacheFileItem * indexItem = findBlock(CBT_INDEX, 0);
-    if (!indexItem) {
-        int sz = sizeof(CacheFileItem) * (count * 2 + 100);
-        allocBlock(CBT_INDEX, 0, sz);
-        indexItem = findBlock(CBT_INDEX, 0);
-        (void)indexItem; // silences clang warning
+    if (!indexItem || indexItem->_blockSize < sz) {
+        allocBlock(CBT_INDEX, 0, sizeof(CacheFileItem) * (count * 2 + 100));
         count = _index.length();
+        sz = count * sizeof(CacheFileItem);
     }
     CacheFileItem * index = new CacheFileItem[count]();
-    int sz = count * sizeof(CacheFileItem);
     for ( int i = 0; i < count; i++ ) {
         memcpy( &index[i], _index[i], sizeof(CacheFileItem) );
         if (index[i]._dataType == CBT_INDEX) {
@@ -1143,7 +1141,7 @@ bool CacheFile::write( lUInt16 type, lUInt16 dataIndex, const lUInt8 * buf, int 
     }
 
     CacheFileItem * block = NULL;
-    if ( existingblock && existingblock->_dataSize>=size ) {
+    if ( existingblock && existingblock->_blockSize>=size ) {
         // reuse existing block
         block = existingblock;
     } else {
