@@ -5275,7 +5275,7 @@ void tinyNodeCollection::dropStyles()
     _fonts.clear(-1);
     resetNodeNumberingProps();
 
-    int count = ((_elemCount+TNC_PART_LEN-1) >> TNC_PART_SHIFT);
+    int count = _elemCount > 0 ? ((_elemCount >> TNC_PART_SHIFT) + 1) : 0;
     for ( int i=0; i<count; i++ ) {
         int offs = i*TNC_PART_LEN;
         int sz = TNC_PART_LEN;
@@ -5296,7 +5296,7 @@ void tinyNodeCollection::dropStyles()
 int tinyNodeCollection::calcFinalBlocks()
 {
     int cnt = 0;
-    int count = ((_elemCount+TNC_PART_LEN-1) >> TNC_PART_SHIFT);
+    int count = _elemCount > 0 ? ((_elemCount >> TNC_PART_SHIFT) + 1) : 0;
     for ( int i=0; i<count; i++ ) {
         int offs = i*TNC_PART_LEN;
         int sz = TNC_PART_LEN;
@@ -18824,7 +18824,7 @@ lUInt32 tinyNodeCollection::calcStyleHash(bool already_rendered, lUInt32 force_n
         // we should invalidate the cache so a new correct DOM is build on load.
         _nodeDisplayStyleHash = 0;
 
-        int count = ((_elemCount+TNC_PART_LEN-1) >> TNC_PART_SHIFT);
+        int count = _elemCount > 0 ? ((_elemCount >> TNC_PART_SHIFT) + 1) : 0;
         for ( int i=0; i<count; i++ ) {
             int offs = i*TNC_PART_LEN;
             int sz = TNC_PART_LEN;
@@ -18917,7 +18917,7 @@ static void validateChild( ldomNode * node )
 bool tinyNodeCollection::validateDocument()
 {
     ((ldomDocument*)this)->getRootNode()->recurseElements(validateChild);
-    int count = ((_elemCount+TNC_PART_LEN-1) >> TNC_PART_SHIFT);
+    int count = _elemCount > 0 ? ((_elemCount >> TNC_PART_SHIFT) + 1) : 0;
     bool res = true;
     for ( int i=0; i<count; i++ ) {
         int offs = i*TNC_PART_LEN;
@@ -18957,7 +18957,7 @@ bool tinyNodeCollection::validateDocument()
 
 bool tinyNodeCollection::updateLoadedStyles( bool enabled )
 {
-    int count = ((_elemCount+TNC_PART_LEN-1) >> TNC_PART_SHIFT);
+    int count = _elemCount > 0 ? ((_elemCount >> TNC_PART_SHIFT) + 1) : 0;
     bool res = true;
     LVArray<css_style_ref_t> * list = _styles.getIndex();
 
