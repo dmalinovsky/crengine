@@ -2774,12 +2774,6 @@ bool tinyNodeCollection::loadNodeData(lUInt16 type, ldomNode ** list, int nodeco
                 // list[i] will be freed in the caller method.
                 return false;
             }
-            if ( list[i][j].isElement() ) {
-                // will be set by loadStyles/updateStyles
-                //list[i][j]._data._pelem._styleIndex = 0;
-                setNodeFontIndex( list[i][j]._handle._dataIndex, 0 );
-                //list[i][j]._data._pelem._fontIndex = 0;
-            }
         }
     }
     return true;
@@ -19006,6 +19000,7 @@ bool tinyNodeCollection::updateLoadedStyles( bool enabled )
                         }
                         if ( fntIndex<=0 ) {
                             CRLog::error("font caching failed for style!");
+                            setNodeFontIndex( buf[j]._handle._dataIndex, 0 );
                             res = false;
                         } else {
                             setNodeFontIndex( buf[j]._handle._dataIndex, fntIndex );
