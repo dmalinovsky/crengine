@@ -2560,39 +2560,52 @@ public:
             if (ReadSize == 0)
                 break;
             for (int i = (int)ReadSize - 4; i >= 0; i--) {
-                if (ReadBuf[i] == 0x50 && ReadBuf[i + 1] == 0x4b &&
+                if (!found && ReadBuf[i] == 0x50 && ReadBuf[i + 1] == 0x4b &&
                     ReadBuf[i + 2] == 0x05 && ReadBuf[i + 3] == 0x06) {
-                    if (m_stream->Seek(CurPos + i + 16, LVSEEK_END, NULL) != LVERR_OK)
-                        break;
-                    if (m_stream->Read(&NextPosition, sizeof(NextPosition), &ReadSize) != LVERR_OK)
-                        break;
-                    cnv.lsf(&NextPosition);
+                    lvoffset_t eocdPos = CurPos + i;
+                    if (-eocdPos < 22)
+                        continue;
+                    if (m_stream->Seek(eocdPos + 16, LVSEEK_END, NULL) != LVERR_OK)
+                        continue;
+                    lUInt8 eocdTail[6];
+                    lvsize_t tailRead = 0;
+                    if (m_stream->Read(eocdTail, sizeof(eocdTail), &tailRead) != LVERR_OK || tailRead != sizeof(eocdTail))
+                        continue;
+                    lUInt32 cdOffset;
+                    lUInt16 commentLen;
+                    memcpy(&cdOffset, eocdTail, sizeof(cdOffset));
+                    memcpy(&commentLen, eocdTail + 4, sizeof(commentLen));
+                    cnv.lsf(&cdOffset);
+                    cnv.lsf(&commentLen);
+                    if ((lvoffset_t)(22 + commentLen) != -eocdPos)
+                        continue;
+                    NextPosition = cdOffset;
                     found = true;
                     if (0xFFFFFFFFUL == NextPosition) {
                         require64 = true;
-                        if (found64)
-                            break;
                     } else {
                         break;
                     }
                 }
-                if (ReadBuf[i] == 0x50 && ReadBuf[i + 1] == 0x4b &&
+                if (require64 && ReadBuf[i] == 0x50 && ReadBuf[i + 1] == 0x4b &&
                     ReadBuf[i + 2] == 0x06 && ReadBuf[i + 3] == 0x06) {
                     if (m_stream->Seek(CurPos + i + 48, LVSEEK_END, NULL) != LVERR_OK)
-                        break;
-                    if (m_stream->Read(&NextPosition64, sizeof(NextPosition64), &ReadSize) != LVERR_OK)
-                        break;
+                        continue;
+                    lvsize_t tailRead = 0;
+                    if (m_stream->Read(&NextPosition64, sizeof(NextPosition64), &tailRead) != LVERR_OK || tailRead != sizeof(NextPosition64))
+                        continue;
                     cnv.lsf(&NextPosition64);
                     found64 = true;
                     break;
                 }
             }
-            if (fileSize < sizeof(ReadBuf) - 4)
-                CurPos = (lvoffset_t)(-fileSize);
-            else
-                CurPos -= (lvoffset_t)sizeof(ReadBuf) - 4;
+            if (found && (!require64 || found64))
+                break;
             if (CurPos <= (lvoffset_t)(-fileSize))
                 break;
+            CurPos -= (lvoffset_t)sizeof(ReadBuf) - 4;
+            if (CurPos < (lvoffset_t)(-fileSize))
+                CurPos = (lvoffset_t)(-fileSize);
         }
         zip64 = found64 || require64;
 
