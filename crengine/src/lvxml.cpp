@@ -1001,11 +1001,13 @@ void LVTextFileBase::Reset()
 void LVTextFileBase::SetCharset( const lChar32 * name )
 {
     m_encoding_name = lString32( name );
+    m_encoding_name.lowercase();
     if ( m_encoding_name == "utf-8" ) {
         m_enc_type = ce_utf8;
         SetCharsetTable( NULL );
     } else if ( m_encoding_name == "utf-16" ) {
-        m_enc_type = ce_utf16_le;
+        if ( m_enc_type != ce_utf16_be )
+            m_enc_type = ce_utf16_le;
         SetCharsetTable( NULL );
 #if GBK_ENCODING_SUPPORT == 1
     } else if ( m_encoding_name == "gbk" || m_encoding_name == "gb2312" || m_encoding_name == "cp936" || m_encoding_name == "cp-936") {
@@ -1037,7 +1039,8 @@ void LVTextFileBase::SetCharset( const lChar32 * name )
         m_enc_type = ce_utf16_be;
         SetCharsetTable( NULL );
     } else if ( m_encoding_name == "utf-32" ) {
-        m_enc_type = ce_utf32_le;
+        if ( m_enc_type != ce_utf32_be )
+            m_enc_type = ce_utf32_le;
         SetCharsetTable( NULL );
     } else if ( m_encoding_name == "utf-32le" ) {
         m_enc_type = ce_utf32_le;
@@ -2950,16 +2953,26 @@ bool LVXMLParser::CheckFormat()
         if ( m_svgOnly ) {
             res = s.pos("<svg") >= 0 && s.pos("<html") < 0;
         }
-        if ( s.pos("<?xml") >= 0 && s.pos("version=") >= 6 ) {
+        int xmlpos = s.pos("<?xml");
+        if ( xmlpos >= 0 && s.pos("version=") >= 6 ) {
             if ( !m_fb2Only && !m_svgOnly )
                 res = true;
-            int encpos;
-            if ( res && (encpos=s.pos("encoding=\"")) >= 0 ) {
-                lString32 encname = s.substr( encpos+10, 20 );
-                int endpos = s.pos("\"");
-                if ( endpos>0 ) {
-                    encname.erase( endpos, encname.length() - endpos );
-                    SetCharset( encname.c_str() );
+            if ( res ) {
+                int xmlend = s.pos("?>", xmlpos);
+                lString32 decl = xmlend > xmlpos ? s.substr(xmlpos, xmlend - xmlpos) : s.substr(xmlpos);
+                int encpos = decl.pos("encoding=\"");
+                const char * quote = "\"";
+                if ( encpos < 0 ) {
+                    encpos = decl.pos("encoding='");
+                    quote = "'";
+                }
+                if ( encpos >= 0 ) {
+                    lString32 encname = decl.substr( encpos + 10, 20 );
+                    int endpos = encname.pos( quote );
+                    if ( endpos > 0 ) {
+                        encname.erase( endpos, encname.length() - endpos );
+                        SetCharset( encname.c_str() );
+                    }
                 }
             }
         } else if ( !res && s.pos("<html xmlns=\"http://www.w3.org/1999/xhtml\"") >= 0) {
