@@ -13134,7 +13134,7 @@ static bool findText( const lString32 & str, int & pos, int & endpos, const lStr
         bool matched = true;
         int nsofthyphens = 0; // There can be soft-hyphen in str, but not in pattern
         for ( int i=0; i<len; i++ ) {
-            while ( i+nsofthyphens < nlen && s1[i+nsofthyphens] == UNICODE_SOFT_HYPHEN_CODE ) {
+            while ( pos+i+nsofthyphens < (int)str.length() && s1[i+nsofthyphens] == UNICODE_SOFT_HYPHEN_CODE ) {
                 nsofthyphens += 1;
             }
             if ( s1[i+nsofthyphens] != s2[i] ) {
@@ -13183,7 +13183,7 @@ static bool findTextRev( const lString32 & str, int & pos, int & endpos, const l
         bool matched = true;
         int nsofthyphens = 0; // There can be soft-hyphen in str, but not in pattern
         for ( int i=0; i<len; i++ ) {
-            while ( i+nsofthyphens < nlen && s1[i+nsofthyphens] == UNICODE_SOFT_HYPHEN_CODE ) {
+            while ( pos+i+nsofthyphens < (int)str.length() && s1[i+nsofthyphens] == UNICODE_SOFT_HYPHEN_CODE ) {
                 nsofthyphens += 1;
             }
             if ( s1[i+nsofthyphens] != s2[i] ) {
