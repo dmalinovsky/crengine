@@ -505,71 +505,63 @@ lChar32 lb_char_sub_func_english(struct LineBreakContext *lbpCtx, const lChar32 
     //   blah “—blah , <p>—blah        ->  {  (do not break after)
     //   blah—” Blah , blah—”</p>      ->  }  (do not break before)
     //   blah — blah , blah —<em>blah  ->  "  (break only at spaces)
-    switch ( text[pos] ) {
-        case 0x2014:  // em dash
-        case 0x2E3A:  // two-em dash
-        case 0x2E3B:  // three-em dash
-            {
-                // The variable "replacement" will be the output char,
-                // we start by setting it to the actual input char.
-                // It will be '{' if no-break on right,
-                //            '}' if no-break on left,
-                //            '"' if no-break on both.
-                lChar32 replacement = text[pos];
-                int new_pos;
-                enum LineBreakClass new_lbc;
-                // 1. Detect no-break on right (scan left of dash)
-                //
-                // already at the beginning of text
-                if ( pos == 0 ) {
+    if ( TextLangCfg::isEnglishLBSubChar(text[pos]) ) {
+        // The variable "replacement" will be the output char,
+        // we start by setting it to the actual input char.
+        // It will be '{' if no-break on right,
+        //            '}' if no-break on left,
+        //            '"' if no-break on both.
+        lChar32 replacement = text[pos];
+        int new_pos;
+        enum LineBreakClass new_lbc;
+        // 1. Detect no-break on right (scan left of dash)
+        //
+        // already at the beginning of text
+        if ( pos == 0 ) {
+            replacement = '{';
+        }
+        else {
+            // inspect preceding characters
+            new_pos = pos;
+            while ( new_pos > 0) {
+                new_pos--;
+                new_lbc = lb_get_char_class(lbpCtx, text[new_pos]);
+                if ( new_lbc == LBP_AL || new_lbc == LBP_NU ) {
+                    // found word / number
+                    break;
+                }
+                else if ( new_lbc == LBP_SP || new_pos == 0 ) {
+                    // found space or beginning
                     replacement = '{';
+                    break;
                 }
-                else {
-                    // inspect preceding characters
-                    new_pos = pos;
-                    while ( new_pos > 0) {
-                        new_pos--;
-                        new_lbc = lb_get_char_class(lbpCtx, text[new_pos]);
-                        if ( new_lbc == LBP_AL || new_lbc == LBP_NU ) {
-                            // found word / number
-                            break;
-                        }
-                        else if ( new_lbc == LBP_SP || new_pos == 0 ) {
-                            // found space or beginning
-                            replacement = '{';
-                            break;
-                        }
-                    }
-                }
-                // 2. Detect no-break on left (scan right of dash)
-                //    If already no-break on right, replacement will be '"'
-                //
-                // already at the end of text
-                if ( next_usable == 0 ) {
-                    replacement = ( replacement == '{' ) ? '"' : '}';
-                }
-                else {
-                    // inspect following characters
-                    new_pos = pos;
-                    while ( new_pos < pos+next_usable ) {
-                        new_pos++;
-                        new_lbc = lb_get_char_class(lbpCtx, text[new_pos]);
-                        if ( new_lbc == LBP_AL || new_lbc == LBP_NU ) {
-                            // found word / number
-                            break;
-                        }
-                        else if ( new_lbc == LBP_SP || new_pos == pos+next_usable ) {
-                            // found space or end (of the current text node, there could be letters beyond)
-                            replacement = ( replacement == '{' ) ? '"' : '}';
-                            break;
-                        }
-                    }
-                }
-                return replacement;
             }
-            break;
-        default:
-            break;
+        }
+        // 2. Detect no-break on left (scan right of dash)
+        //    If already no-break on right, replacement will be '"'
+        //
+        // already at the end of text
+        if ( next_usable == 0 ) {
+            replacement = ( replacement == '{' ) ? '"' : '}';
+        }
+        else {
+            // inspect following characters
+            new_pos = pos;
+            while ( new_pos < pos+next_usable ) {
+                new_pos++;
+                new_lbc = lb_get_char_class(lbpCtx, text[new_pos]);
+                if ( new_lbc == LBP_AL || new_lbc == LBP_NU ) {
+                    // found word / number
+                    break;
+                }
+                else if ( new_lbc == LBP_SP || new_pos == pos+next_usable ) {
+                    // found space or end (of the current text node, there could be letters beyond)
+                    replacement = ( replacement == '{' ) ? '"' : '}';
+                    break;
+                }
+            }
+        }
+        return replacement;
     }
     return text[pos];
 }
@@ -637,27 +629,8 @@ lChar32 lb_char_sub_func_czech_slovak(struct LineBreakContext *lbpCtx, const lCh
 lChar32 lb_char_sub_func_russian(struct LineBreakContext *lbpCtx, const lChar32 * text, int pos, int next_usable) {
     // Russian typography doesn't recommend one letter prepositions and conjunctions at the end of the line.
     // https://www.artlebedev.ru/kovodstvo/sections/62/
-    if ( pos >= 1 && text[pos-1] == ' ' ) {
-        switch ( text[pos] ) {
-            case 0x0410: // "А"
-            case 0x0412: // "В"
-            case 0x0418: // "И"
-            case 0x041a: // "К"
-            case 0x041e: // "О"
-            case 0x0421: // "С"
-            case 0x0423: // "У" (Meaning in English:)
-            case 0x0430: // "а" ("but")
-            case 0x0432: // "в" ("in")
-            case 0x0438: // "и" ("and")
-            case 0x043a: // "к" ("towards")
-            case 0x043e: // "о" ("about")
-            case 0x0441: // "с" ("with")
-            case 0x0443: // "у" ("at")
-                return '(';
-                break;
-            default:
-                break;
-        }
+    if ( pos >= 1 && text[pos-1] == ' ' && TextLangCfg::isRussianLBSubChar(text[pos]) ) {
+        return '(';
     }
     return text[pos];
 }
@@ -1268,21 +1241,26 @@ TextLangCfg::TextLangCfg( lString32 lang_tag ) {
 
     // Other line breaking and text layout tweaks
     _lb_char_sub_func = NULL;
+    _lb_char_sub_kind = LB_SUB_NONE;
     if ( langStartsWith(lang_tag, "en") ) { // English
         _lb_char_sub_func = &lb_char_sub_func_english;
+        _lb_char_sub_kind = LB_SUB_ENGLISH;
     }
     else if ( langStartsWith(lang_tag, "pl") ) { // Polish
         _lb_char_sub_func = &lb_char_sub_func_polish;
+        _lb_char_sub_kind = LB_SUB_OTHER;
         _duplicate_real_hyphen_on_next_line = true;
     }
     else if ( langStartsWith(lang_tag, "cs", "sk") ) { // Czech, Slovak
         _lb_char_sub_func = &lb_char_sub_func_czech_slovak;
+        _lb_char_sub_kind = LB_SUB_OTHER;
     }
     else if ( langStartsWith(lang_tag, "hr", "pt", "sr") ) { // Croatian, Portuguese, Serbian
         _duplicate_real_hyphen_on_next_line = true;
     }
     else if ( langStartsWith(lang_tag, "ru") ) { // Russian
         _lb_char_sub_func = &lb_char_sub_func_russian;
+        _lb_char_sub_kind = LB_SUB_RUSSIAN;
     }
 #endif
 

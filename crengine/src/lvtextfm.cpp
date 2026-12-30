@@ -1272,6 +1272,31 @@ public:
         #endif
     }
 
+    #if (USE_LIBUNIBREAK==1)
+    static inline bool isPlainAlphaForLB( lChar32 c, bool allow_rtl_range )
+    {
+        #if defined(UNIBREAK_VERSION) && UNIBREAK_VERSION >= 0x0700
+        return c < 0x2E80 && (allow_rtl_range || c < 0x0590 || c >= 0x0900)
+            && lb_prop_bmp[c] == LBP_AL;
+        #else
+        (void)allow_rtl_range;
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || (c >= 0x0410 && c <= 0x044F) || c == 0x0401 || c == 0x0451;
+        #endif
+    }
+
+    static inline bool isLbCtxPlainAlphaFixedPoint( const struct LineBreakContext & ctx )
+    {
+        return ctx.lbcCur == LBP_AL && ctx.lbcNew == LBP_AL
+            && !ctx.fLb8aZwj && !ctx.fLb21aHebrew
+            && ctx.cLb30aRI == 0
+        #if defined(UNIBREAK_VERSION) && UNIBREAK_VERSION >= 0x0700
+            && ctx.eLb25 == LB25_NONE && !ctx.fLb25Mark
+        #endif
+            ;
+    }
+    #endif
+
     /// copy text of current paragraph to buffers
     void copyText( int start, int end )
     {
@@ -1588,7 +1613,63 @@ public:
                 // in word->flags if needed later for drawing).
 
                 bool preformatted = (src->flags & LTEXT_FLAG_PREFORMATTED);
+                #if (USE_LIBUNIBREAK==1)
+                const TextLangCfg::LBCharSubKind sub_kind = src->lang_cfg->getLBCharSubKind();
+                const bool fast_lb_eligible = !preformatted && !nowrap && !has_css_line_breaking_tweaks
+                                           && !(src->flags & LTEXT_LOCKED_SPACING);
+                #endif
                 for ( int k=0; k<len; k++ ) {
+                    #if (USE_LIBUNIBREAK==1)
+                    if ( fast_lb_eligible && !is_locked_spacing && pos > 0 && k > 0 && !prev_was_space
+                         && isLbCtxPlainAlphaFixedPoint(lbCtx) ) {
+                        #if (USE_FRIBIDI==1)
+                        const bool allow_rtl_lb = has_rtl;
+                        #else
+                        const bool allow_rtl_lb = true;
+                        #endif
+                        int start_k = k;
+                        while ( k < len ) {
+                            lChar32 fc = m_text[pos];
+                            if ( isPlainAlphaForLB(fc, allow_rtl_lb) ) {
+                                m_flags[pos - 1] &= ~LCHAR_ALLOW_WRAP_AFTER;
+                                m_flags[pos] = 0;
+                                m_charindex[pos] = k;
+                                m_srcs[pos] = src;
+                                last_non_space_pos = pos;
+                                pos++;
+                                k++;
+                                lbCtx.lbcLast = LBP_AL;
+                            }
+                            else if ( fc == ' ' && k + 1 < len && isPlainAlphaForLB(m_text[pos + 1], allow_rtl_lb)
+                                      && (sub_kind == TextLangCfg::LB_SUB_NONE
+                                          || sub_kind == TextLangCfg::LB_SUB_ENGLISH
+                                          || (sub_kind == TextLangCfg::LB_SUB_RUSSIAN
+                                              && !TextLangCfg::isRussianLBSubChar(m_text[pos + 1]))) ) {
+                                m_flags[pos - 1] &= ~LCHAR_ALLOW_WRAP_AFTER;
+                                m_flags[pos] = LCHAR_ALLOW_WRAP_AFTER;
+                                m_charindex[pos] = k;
+                                m_srcs[pos] = src;
+                                m_flags[pos + 1] = 0;
+                                m_charindex[pos + 1] = k + 1;
+                                m_srcs[pos + 1] = src;
+                                last_non_space_pos = pos + 1;
+                                pos += 2;
+                                k += 2;
+                                lbCtx.lbcLast = LBP_SP;
+                            }
+                            else {
+                                break;
+                            }
+                        }
+                        if ( k > start_k ) {
+                            has_non_space = true;
+                            prev_was_space = false;
+                            last_non_collapsed_space_pos = -1;
+                            if ( k >= len )
+                                break;
+                        }
+                    }
+                    #endif
                     lChar32 c = m_text[pos];
 
                     // We flag some chars as we want them to be ignored: some font
@@ -1748,12 +1829,21 @@ public:
                         }
                     }
                     lChar32 ch = m_text[pos];
-                    if ( src->lang_cfg->hasLBCharSubFunc() ) {
-                        // Lang specific function may want to substitute char (for
-                        // libunibreak only) to tweak line breaking around it
-                        ch = src->lang_cfg->getLBCharSubFunc()(&lbCtx, m_text, pos, len-1 - k);
-                        // We do this before the following, to allow this lang specific function
-                        // to possibly tweak the more generic getCssLbCharSub()
+                    if ( sub_kind != TextLangCfg::LB_SUB_NONE ) {
+                        bool need_sub = true;
+                        if ( sub_kind == TextLangCfg::LB_SUB_ENGLISH ) {
+                            need_sub = TextLangCfg::isEnglishLBSubChar(ch);
+                        }
+                        else if ( sub_kind == TextLangCfg::LB_SUB_RUSSIAN ) {
+                            need_sub = (pos > 0 && m_text[pos - 1] == ' ');
+                        }
+                        if ( need_sub ) {
+                            // Lang specific function may want to substitute char (for
+                            // libunibreak only) to tweak line breaking around it
+                            ch = src->lang_cfg->getLBCharSubFunc()(&lbCtx, m_text, pos, len-1 - k);
+                            // We do this before the following, to allow this lang specific function
+                            // to possibly tweak the more generic getCssLbCharSub()
+                        }
                     }
                     if ( has_css_line_breaking_tweaks ) {
                         // CSS line breaking tweaks by char substitution (we need to provide our 'ch'

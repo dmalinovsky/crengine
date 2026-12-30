@@ -257,6 +257,7 @@ class TextLangCfg
 
     #if USE_LIBUNIBREAK==1
     lb_char_sub_func_t _lb_char_sub_func;
+    int _lb_char_sub_kind;
     struct LineBreakProperties _lb_props[MAX_NB_LB_PROPS_ITEMS];
     #endif
 
@@ -303,8 +304,39 @@ public:
     #endif
 
     #if USE_LIBUNIBREAK==1
+    enum LBCharSubKind {
+        LB_SUB_NONE = 0,
+        LB_SUB_ENGLISH,
+        LB_SUB_RUSSIAN,
+        LB_SUB_OTHER
+    };
+    static inline bool isEnglishLBSubChar( lChar32 c ) {
+        return c == 0x2014 || c == 0x2E3A || c == 0x2E3B; // em dash, two-em dash, three-em dash
+    }
+    static inline bool isRussianLBSubChar( lChar32 c ) {
+        switch ( c ) {
+            case 0x0410: // "А"
+            case 0x0412: // "В"
+            case 0x0418: // "И"
+            case 0x041a: // "К"
+            case 0x041e: // "О"
+            case 0x0421: // "С"
+            case 0x0423: // "У" (Meaning in English:)
+            case 0x0430: // "а" ("but")
+            case 0x0432: // "в" ("in")
+            case 0x0438: // "и" ("and")
+            case 0x043a: // "к" ("towards")
+            case 0x043e: // "о" ("about")
+            case 0x0441: // "с" ("with")
+            case 0x0443: // "у" ("at")
+                return true;
+            default:
+                return false;
+        }
+    }
     bool hasLBCharSubFunc() const { return _lb_char_sub_func != NULL; }
     lb_char_sub_func_t getLBCharSubFunc() const { return _lb_char_sub_func; }
+    LBCharSubKind getLBCharSubKind() const { return (LBCharSubKind)_lb_char_sub_kind; }
     struct LineBreakProperties * getLBProps() const { return (struct LineBreakProperties *)_lb_props; }
     lChar32 getCssLbCharSub(css_line_break_t css_linebreak, css_word_break_t css_wordbreak,
                 struct LineBreakContext *lbpCtx, const lChar32 * text, int pos, int next_usable, lChar32 tweaked_ch);
