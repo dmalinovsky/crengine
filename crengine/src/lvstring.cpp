@@ -3008,7 +3008,7 @@ int Utf8CharCount( const lChar8 * str, int len )
     int count = 0;
     lUInt8 ch;
     const lChar8 * endp = str + len;
-    while ((ch=*str++)) {
+    while (str < endp && (ch=*str++)) {
         if ( (ch & 0x80) == 0 ) {
         } else if ( (ch & 0xE0) == 0xC0 ) {
             str++;
