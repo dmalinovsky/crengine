@@ -403,6 +403,8 @@ public:
     lUInt32 allocElem( lUInt32 dataIndex, lUInt32 parentIndex, lUInt32 childCount, lUInt32 attrCount );
     /// get text by address
     lString8 getText( lUInt32 address );
+    /// get raw UTF-8 text pointer and byte length by address without copying
+    bool getTextRaw( lUInt32 address, const lChar8 *& out_ptr, int & out_len );
     /// get pointer to text data
     TextDataStorageItem * getTextItem( lUInt32 addr );
     /// get pointer to element data
@@ -477,6 +479,8 @@ public:
     int addElem( lUInt32 dataIndex, lUInt32 parentIndex, lUInt32 childCount, lUInt32 attrCount );
     /// get text item from buffer by offset
     lString8 getText( int offset );
+    /// get raw UTF-8 text pointer and byte length by offset without copying
+    bool getTextRaw( int offset, const lChar8 *& out_ptr, int & out_len );
     /// get node parent by offset
     lUInt32 getParent( int offset );
     /// set node parent by offset
@@ -1024,6 +1028,11 @@ public:
     }
     inline lString32 getEffectiveText() const {
         return (getNodeId() == 1) ? getCloneNodeSource()->getText() : getText();
+    }
+    bool getTextRawUtf8( const lChar8 *& out_ptr, int & out_len ) const;
+    inline bool getEffectiveTextRawUtf8( const lChar8 *& out_ptr, int & out_len ) const {
+        return (getNodeId() == 1) ? getCloneNodeSource()->getTextRawUtf8(out_ptr, out_len)
+                                  : getTextRawUtf8(out_ptr, out_len);
     }
     inline lUInt16 getEffectiveNodeId() const {
         return (getNodeId() == 1) ? getCloneNodeSource()->getNodeId() : getNodeId();

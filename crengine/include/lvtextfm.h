@@ -372,6 +372,24 @@ void lvtextAddSourceLine(
    void *          retained_font_ref /* optional LVFontRef* retaining font lifetime */
                          );
 
+/** Add UTF-8 source text line directly, decoding UTF-8 into owned lChar32 buffer in one pass.
+    Returns true if at least one character was decoded and added. */
+bool lvtextAddSourceLineUtf8(
+   formatted_text_fragment_t * pbuffer,
+   lvfont_handle   font,
+   TextLangCfg *   lang_cfg,
+   const lChar8 *  utf8,
+   int             utf8_len,
+   lUInt32         color,
+   lUInt32         bgcolor,
+   lUInt32         flags,
+   lInt16          interval,
+   lInt16          valign_dy,
+   lInt16          indent,
+   void *          object,
+   lInt16          letter_spacing
+                         );
+
 /** Add source object
 
     Call this function after lvtextInitFormatter for each source fragment
@@ -487,6 +505,28 @@ public:
             text, len, color, bgcolor,
             flags, interval, valign_dy, indent, object, (lUInt16)offset, letter_spacing,
             retained_font.isNull() ? NULL : new LVFontRef(retained_font) );
+    }
+
+    bool AddSourceLineUtf8(
+           const lChar8 *  utf8,
+           int             utf8_len,
+           lUInt32         color,
+           lUInt32         bgcolor,
+           LVFont *        font,
+           TextLangCfg *   lang_cfg,
+           lUInt32         flags,
+           lInt16          interval,
+           lInt16          valign_dy=0,
+           lInt16          indent=0,
+           void *          object=NULL,
+           lInt16          letter_spacing=0
+        )
+    {
+        return lvtextAddSourceLineUtf8(m_pbuffer,
+            font,
+            lang_cfg,
+            utf8, utf8_len, color, bgcolor,
+            flags, interval, valign_dy, indent, object, letter_spacing );
     }
 
     lUInt32 Format(lUInt16 width, lUInt16 page_height,

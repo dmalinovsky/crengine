@@ -301,6 +301,82 @@ void lvtextAddSourceLine( formatted_text_fragment_t * pbuffer,
     pline->letter_spacing = letter_spacing;
 }
 
+bool lvtextAddSourceLineUtf8( formatted_text_fragment_t * pbuffer,
+   lvfont_handle   font,
+   TextLangCfg *   lang_cfg,
+   const lChar8 *  utf8,
+   int             utf8_len,
+   lUInt32         color,
+   lUInt32         bgcolor,
+   lUInt32         flags,
+   lInt16          interval,
+   lInt16          valign_dy,
+   lInt16          indent,
+   void *          object,
+   lInt16          letter_spacing
+                          )
+{
+    if ( !utf8 || utf8_len <= 0 || !utf8[0] )
+        return false;
+
+    lChar32 * buf = (lChar32 *)malloc( (size_t)utf8_len * sizeof(lChar32) );
+    if ( !buf )
+        return false;
+
+    const lChar8 * s = utf8;
+    const lChar8 * endp = utf8 + utf8_len;
+    lChar32 * p = buf;
+    while ( s < endp ) {
+        lUInt8 ch = (lUInt8)*s;
+        if ( !ch )
+            break;
+        if ( (ch & 0x80) == 0 ) {
+            *p++ = (lChar32)ch;
+            s++;
+        } else if ( (ch & 0xE0) == 0xC0 ) {
+            if ( s + 2 > endp )
+                break;
+            *p++ = (((lChar32)ch & 0x1F) << 6)
+                 | ((lChar32)(lUInt8)s[1] & 0x3F);
+            s += 2;
+        } else if ( (ch & 0xF0) == 0xE0 ) {
+            if ( s + 3 > endp )
+                break;
+            *p++ = (((lChar32)ch & 0x0F) << 12)
+                 | (((lChar32)(lUInt8)s[1] & 0x3F) << 6)
+                 | ((lChar32)(lUInt8)s[2] & 0x3F);
+            s += 3;
+        } else if ( (ch & 0xF8) == 0xF0 ) {
+            if ( s + 4 > endp )
+                break;
+            *p++ = (((lChar32)ch & 0x07) << 18)
+                 | (((lChar32)(lUInt8)s[1] & 0x3F) << 12)
+                 | (((lChar32)(lUInt8)s[2] & 0x3F) << 6)
+                 | ((lChar32)(lUInt8)s[3] & 0x3F);
+            s += 4;
+        } else {
+            *p++ = (lChar32)(ch & 0x7F);
+            s++;
+        }
+    }
+
+    lUInt32 len = (lUInt32)(p - buf);
+    if ( len == 0 ) {
+        free( buf );
+        return false;
+    }
+    if ( len < (lUInt32)utf8_len ) {
+        lChar32 * shrunk = (lChar32 *)realloc( buf, (size_t)len * sizeof(lChar32) );
+        if ( shrunk )
+            buf = shrunk;
+    }
+
+    lvtextAddSourceLine( pbuffer, font, lang_cfg, buf, len, color, bgcolor,
+        flags & ~LTEXT_FLAG_OWNTEXT, interval, valign_dy, indent, object, 0, letter_spacing, NULL );
+    pbuffer->srctext[pbuffer->srctextlen - 1].flags |= LTEXT_FLAG_OWNTEXT;
+    return true;
+}
+
 void lvtextAddSourceObject(
    formatted_text_fragment_t * pbuffer,
    lInt16         width,

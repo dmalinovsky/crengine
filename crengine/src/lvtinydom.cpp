@@ -337,6 +337,11 @@ public:
         return _text;
     }
 
+    const lString8 & getTextRef() const
+    {
+        return _text;
+    }
+
     lString32 getText32()
     {
         return Utf8ToUnicode(_text);
@@ -3327,6 +3332,12 @@ lString8 ldomDataStorageManager::getText( lUInt32 address )
     return chunk->getText(address&0xFFFF);
 }
 
+bool ldomDataStorageManager::getTextRaw( lUInt32 address, const lChar8 *& out_ptr, int & out_len )
+{
+    ldomTextStorageChunk * chunk = getChunk(address);
+    return chunk->getTextRaw(address&0xFFFF, out_ptr, out_len);
+}
+
 /// get pointer to element data
 ElementDataStorageItem * ldomDataStorageManager::getElem( lUInt32 addr )
 {
@@ -3662,6 +3673,20 @@ lString8 ldomTextStorageChunk::getText( int offset )
         return item->getText8();
     }
     return lString8::empty_str;
+}
+
+bool ldomTextStorageChunk::getTextRaw( int offset, const lChar8 *& out_ptr, int & out_len )
+{
+    offset <<= 4;
+    if ( _buf && offset>=0 && offset<(int)_bufpos ) {
+        TextDataStorageItem * item = (TextDataStorageItem *)(_buf+offset);
+        out_ptr = item->text;
+        out_len = item->length;
+        return true;
+    }
+    out_ptr = NULL;
+    out_len = 0;
+    return false;
 }
 #endif
 
@@ -20572,12 +20597,40 @@ lString32 ldomNode::getText( lChar32 blockDelimiter, int maxSize ) const
         break;
 #if BUILD_LITE!=1
     case NT_PTEXT:
-        return Utf8ToUnicode(getDocument()->_textStorage.getText( _data._ptext_addr ));
+        {
+            const lChar8 * ptr = NULL;
+            int len = 0;
+            if ( getDocument()->_textStorage.getTextRaw( _data._ptext_addr, ptr, len ) && len > 0 )
+                return Utf8ToUnicode( ptr, len );
+            return lString32::empty_str;
+        }
 #endif
     case NT_TEXT:
         return _data._text_ptr->getText32();
     }
     return lString32::empty_str;
+}
+
+bool ldomNode::getTextRawUtf8( const lChar8 *& out_ptr, int & out_len ) const
+{
+    ASSERT_NODE_NOT_NULL;
+    switch ( TNTYPE ) {
+#if BUILD_LITE!=1
+    case NT_PTEXT:
+        return getDocument()->_textStorage.getTextRaw( _data._ptext_addr, out_ptr, out_len );
+#endif
+    case NT_TEXT:
+        {
+            const lString8 & s = _data._text_ptr->getTextRef();
+            out_ptr = s.c_str();
+            out_len = s.length();
+            return true;
+        }
+    default:
+        out_ptr = NULL;
+        out_len = 0;
+        return false;
+    }
 }
 
 /// returns text node text as utf8 string

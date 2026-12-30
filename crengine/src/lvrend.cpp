@@ -4656,6 +4656,30 @@ void renderFinalBlock( ldomNode * enode, LFormattedText * txform, RenderRectAcce
     }
     else if ( enode->isEffectiveText() ) {
         // text nodes
+        if ( !legacy_rendering && !(is_link_start && *is_link_start) ) {
+            ldomNode * const parent = enode->getParentNode();
+            css_style_ref_t style = parent->getStyle();
+            if ( (style->text_transform == css_tt_none
+                  || style->text_transform == css_tt_inherit
+                  || style->text_transform == css_tt_full_width)
+                 && !enode->getEffectiveFirstLetterPseudoElem() ) {
+                LVFontRef const font = parent->getFont();
+                lUInt32 cl = getForegroundColor(style);
+                lUInt32 bgcl = bgcolor;
+                int em = font->getSize();
+                int letter_spacing = lengthToPx(parent, style->letter_spacing, em);
+                const lChar8 * utf8_ptr = NULL;
+                int utf8_len = 0;
+                if ( enode->getEffectiveTextRawUtf8(utf8_ptr, utf8_len) ) {
+                    if ( utf8_len > 0
+                         && txform->AddSourceLineUtf8( utf8_ptr, utf8_len, cl, bgcl, font.get(), lang_cfg,
+                                baseflags, line_h, valign_dy, indent, enode, letter_spacing ) ) {
+                        baseflags &= ~LTEXT_FLAG_NEWLINE & ~LTEXT_SRC_IS_CLEAR_BOTH;
+                    }
+                    return;
+                }
+            }
+        }
         lString32 txt = enode->getEffectiveText();
         if ( !txt.empty() ) {
             #ifdef DEBUG_DUMP_ENABLED
